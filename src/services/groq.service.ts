@@ -325,6 +325,8 @@ class GroqService {
       result.providerUsed = 'groq'
     }
 
+    result.assistant = result.assistant || route.assistant
+
     // If success, update memory (in-memory + persisted when conversationId present)
     if (result.success) {
       try {
