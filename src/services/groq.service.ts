@@ -106,7 +106,7 @@ class GroqService {
     if (this.availableModels.includes(preferred)) return preferred
 
     // safe fallback preference
-    const fallbackPreferred = 'llama-3.1-8b-instant'
+    const fallbackPreferred = 'openai/gpt-oss-20b'
     if (this.availableModels.includes(fallbackPreferred)) return fallbackPreferred
 
     // finally, use whatever is available
