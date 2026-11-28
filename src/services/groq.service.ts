@@ -32,7 +32,7 @@ export function getModel(mode: string): string {
     case 'creative':
       return 'mixtral-8x7b-32768'
     case 'fast':
-      return 'llama-3.1-8b-instant'
+      return 'openai/gpt-oss-20b'
     case 'research':
       return 'llama-3.1-70b-versatile'
     default:
@@ -186,7 +186,7 @@ class GroqService {
       const fallbacksTried: any[] = []
 
       const orderedCandidates: string[] = []
-      const fallbackPreferred = 'llama-3.1-8b-instant'
+      const fallbackPreferred = 'openai/gpt-oss-20b'
       if (this.availableModels && this.availableModels.length > 0) {
         if (this.availableModels.includes(fallbackPreferred) && fallbackPreferred !== primary) orderedCandidates.push(fallbackPreferred)
         for (const m of this.availableModels) {
