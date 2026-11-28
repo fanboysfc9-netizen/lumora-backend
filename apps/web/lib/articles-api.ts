@@ -63,7 +63,13 @@ async function requestJson<T>(url: string, session: Pick<Session, 'access_token'
   try {
     payload = body ? JSON.parse(body) : {}
   } catch {
-    throw new Error('Articles service returned an unreadable response.')
+    const contentType = response.headers.get('content-type') || 'unknown content type'
+    if (!contentType.toLowerCase().includes('json')) {
+      throw new Error(
+        `Articles service returned a non-JSON response (HTTP ${response.status}, ${contentType}). Check that the backend URL points to a deployment with Articles support.`
+      )
+    }
+    throw new Error(`Articles service returned invalid JSON (HTTP ${response.status}).`)
   }
   if (!response.ok || payload?.ok === false) {
     throw new Error(typeof payload?.error === 'string' ? payload.error : 'Articles service is unavailable.')
