@@ -4,8 +4,8 @@ Run the backend API for Lumora Cognita.
 
 Environment variables (.env):
 
-- `GEMINI_API_KEY` — Google Gemini API key
- - `GEMINI_API_KEY` — Google Gemini API key
+- `GROQ_API_KEY` — Groq API key used by the existing AI provider integration
+- `GEMINI_API_KEY` — Google Gemini key (used only by legacy/other integrations, not this Articles feature)
 - `FIREBASE_PROJECT_ID` — Firebase project id (optional if using default credentials)
 - `FIREBASE_CLIENT_EMAIL` — Firebase service account client email (optional)
 - `FIREBASE_PRIVATE_KEY` — Firebase service account private key (optional; newlines must be escaped as `\\n`)
@@ -29,6 +29,12 @@ API endpoints:
 - `POST /api/chat` — authenticated body: `{ message, conversationId? }` — sends message to Cognita
 - `POST /api/chat/multimodal` — multipart `attachment` plus optional `message`; supports images, PDF, TXT, and DOCX
 - `GET /api/chat/history?conversationId=...` — authenticated conversation history
+- `GET /api/articles/search?q=...` — search Wikipedia through Wikimedia's REST API
+- `GET /api/articles/article/:title` — retrieve article text, metadata, thumbnails, and related articles
+- `POST /api/articles/article/:title/insights` — authenticated, source-grounded AI reading guide
+- `POST /api/articles/article/:title/ask` — authenticated article-context Q&A
+- `GET /api/articles/saved`, `PUT /api/articles/saved`, and `DELETE /api/articles/saved/:key` — authenticated bookmarks
+- `GET|POST /api/articles/history` — authenticated reading history
 - `GET /api/account` — authenticated account, subscription, entitlement, and usage state
 - `GET /api/account/subscription` — authenticated subscription state
 - `GET /api/account/entitlements` — authenticated effective entitlements
@@ -36,3 +42,5 @@ API endpoints:
 - `POST /api/wikipedia/search` — body: `{ query }` — finds English Wikipedia pages through SerpAPI, falling back to Wikipedia's search API, and returns readable article text
 
 Account and entitlement authority is stored in Supabase. The TypeScript API uses the verified Supabase bearer context; Firebase/in-memory persistence remains temporary for chat data only.
+
+Article search and retrieval use the public English Wikipedia REST API. Article text is converted to plain text before it reaches the browser; it is never rendered as retrieved HTML. AI summaries and article Q&A use the existing Groq integration and require an authenticated Supabase session. Saved articles and reading history require the `20261127000000_create_article_library.sql` migration to be applied. Wikipedia content is attributed and marked as reformatted/AI-transformed in the reader; image-specific license information links to its Wikimedia Commons file page.

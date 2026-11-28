@@ -1,4 +1,3 @@
-type WikipediaArticle = { title: string; snippet: string; extract?: string; source?: string }
 "use client"
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import katex from 'katex'
@@ -11,6 +10,7 @@ import { userScopedStorageKey } from '../utils/user-scoped-state'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import * as THREE from 'three'
 import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
+import ArticlesWorkspace from '../components/ArticlesWorkspace'
 
 type Msg = { role: 'user' | 'assistant' | 'system'; text: string; id?: string; subject?: string; mode?: string; targetId?: string; retryText?: string }
 type Project = { id: string; title: string; description: string; subject: string; goal?: string; deadline?: string | null; status?: string; progress_percent?: number; created_at?: string; updated_at?: string }
@@ -549,7 +549,7 @@ export default function Page() {
   const previousUserIdRef = useRef<string | null>(null)
   const [theme, setTheme] = useState<string>('light')
   const [showStats, setShowStats] = useState(false)
-  const [workspaceView, setWorkspaceView] = useState<'chat' | 'projects' | 'plans' | 'billing' | 'youtube' | 'homework' | 'practice' | 'simulations' | 'resources' | 'wikipedia'>('chat')
+  const [workspaceView, setWorkspaceView] = useState<'chat' | 'projects' | 'plans' | 'billing' | 'youtube' | 'homework' | 'practice' | 'simulations' | 'resources' | 'articles'>('chat')
   const [projects, setProjects] = useState<Project[]>([])
   const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
@@ -591,10 +591,6 @@ export default function Page() {
   const [youtubePlayerError, setYoutubePlayerError] = useState(false)
   const [youtubeLoading, setYoutubeLoading] = useState(false)
   const [youtubeMessage, setYoutubeMessage] = useState<string | null>(null)
-    const [wikipediaQuery, setWikipediaQuery] = useState('')
-    const [wikipediaArticles, setWikipediaArticles] = useState<WikipediaArticle[]>([])
-    const [wikipediaLoading, setWikipediaLoading] = useState(false)
-    const [wikipediaMessage, setWikipediaMessage] = useState<string | null>(null)
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null)
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
@@ -1815,24 +1811,6 @@ export default function Page() {
     }
   }
 
-  async function searchWikipedia(event?: React.FormEvent) {
-    event?.preventDefault()
-    const query = wikipediaQuery.trim()
-    if (!query) { setWikipediaMessage('Enter a question or topic first.'); return }
-    setWikipediaLoading(true)
-    setWikipediaMessage(null)
-    try {
-      const response = await fetch(buildWorkspaceApiUrl(API_URL, '/wikipedia/search'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) })
-      const data = await response.json()
-      if (!response.ok || !data?.ok) throw new Error(data?.error || 'Wikipedia search is unavailable')
-      setWikipediaArticles(Array.isArray(data.articles) ? data.articles : [])
-      setWikipediaMessage(data.articles?.length ? null : 'No Wikipedia article matched that question.')
-    } catch (error) {
-      setWikipediaArticles([])
-      setWikipediaMessage(error instanceof Error ? error.message : 'Wikipedia search is unavailable')
-    } finally { setWikipediaLoading(false) }
-  }
-
   async function archiveStudyPlan(plan: StudyPlan) {
     if (!session || !window.confirm(`Archive "${plan.title}"?`)) return
     try {
@@ -2150,10 +2128,6 @@ export default function Page() {
     return <section className={`workspace-content experiment-workspace ${experimentFullscreen ? 'experiment-fullscreen' : ''}`}><div className="workspace-heading"><div><span className="experiment-eyebrow">Interactive simulation</span><h1>{experiment.title}</h1><p className="workspace-muted">Offline experiment with direct controls, visible equations, and live measurements.</p></div><button type="button" className="text-button" onClick={() => setExperimentFullscreen((value) => !value)}>{experimentFullscreen ? 'Exit focus' : 'Focus stage'}</button></div><div className="experiment-toolbar"><span>{experiment.category}</span><strong>{simulationPlaying ? 'Running' : 'Paused'}</strong><div><button type="button" className="primary-button" onClick={() => setSimulationPlaying((value) => !value)}>{simulationPlaying ? 'Pause' : 'Play'}</button><button type="button" className="text-button" onClick={() => { setSimulationPlaying(false); setExperimentResetSignal((value) => value + 1) }}>Reset</button><button type="button" className="text-button" onClick={() => setExperimentStepSignal((value) => value + 1)}>Step</button></div></div><div className="experiment-layout"><aside className="experiment-sidebar"><strong>Explore</strong>{['Physics', 'Chemistry', 'Biology'].map((category) => <div key={category}><span className="experiment-category">{category}</span>{EXPERIMENTS.filter((item) => category === 'Physics' ? item.category !== 'Chemistry' && item.category !== 'Biology' : item.category === category).map((item) => <button type="button" key={item.id} className={item.id === experiment.id ? 'experiment-nav active' : 'experiment-nav'} onClick={() => selectExperiment(item.id)}>{item.title}</button>)}</div>)}</aside><div className="experiment-main"><div className="experiment-canvas-wrap"><ExperimentCanvas experimentId={experiment.id} values={experimentValues} running={simulationPlaying} stepSignal={experimentStepSignal} resetSignal={experimentResetSignal} onReadouts={setExperimentReadouts} /></div><div className="experiment-readouts">{experimentReadouts.map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div></div><aside className="experiment-controls"><strong>Adjust variables</strong>{experiment.params.map((param) => <label key={param.key}>{param.label}<output>{Number(experimentValues[param.key] ?? param.value).toFixed(param.step < 1 ? 2 : 0)}</output><input aria-label={param.label} type="range" min={param.min} max={param.max} step={param.step} value={experimentValues[param.key] ?? param.value} onChange={(event) => updateParam(param.key, Number(event.target.value))} /></label>)}</aside></div></section>
   }
 
-  function renderWikipediaView() {
-    return <section className="workspace-content"><div className="workspace-heading"><div><h1>Article</h1><p className="workspace-muted">Type a question or topic to find and read a relevant article.</p></div></div><form className="workspace-search-form" onSubmit={searchWikipedia}><label htmlFor="wikipedia-query">Question or topic</label><div className="workspace-search-row"><input id="wikipedia-query" value={wikipediaQuery} onChange={(event) => setWikipediaQuery(event.target.value)} placeholder="What is electromagnetic induction?" /><button type="submit" className="primary-button" disabled={wikipediaLoading}>{wikipediaLoading ? 'Searching...' : 'Find article'}</button></div></form>{wikipediaMessage && <p className="workspace-muted" role="status">{wikipediaMessage}</p>}<div className="resource-list">{wikipediaArticles.map((article, index) => <article className="resource-item" key={`${article.title}-${index}`}><strong>{article.title}</strong>{article.extract ? article.extract.split(/\n{2,}/).filter(Boolean).map((paragraph, paragraphIndex) => <p key={paragraphIndex}>{paragraph}</p>) : <p>{article.snippet}</p>}{article.extract && <p className="workspace-muted">Search context: {article.snippet}</p>}{article.source && <a href={article.source} target="_blank" rel="noreferrer">Open full article</a>}</article>)}</div></section>
-  }
-
   function renderYouTubeView() {
     return <section className="workspace-content">
       <div className="workspace-heading"><div><h1>Learn with video</h1><p className="workspace-muted">Find focused lessons for a topic, project, or study plan.</p></div></div>
@@ -2214,7 +2188,7 @@ export default function Page() {
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'simulations' ? 'active' : ''}`} onClick={() => { setWorkspaceView('simulations'); setMobileNavOpen(false) }}><Icon name="spark" /> <span>Simulations</span></button>
           <div className="nav-section-label">Resources</div>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'youtube' ? 'active' : ''}`} onClick={() => { setWorkspaceView('youtube'); setMobileNavOpen(false) }}><Icon name="book" /> <span>YouTube</span></button>
-          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'wikipedia' ? 'active' : ''}`} onClick={() => { setWikipediaQuery(''); setWikipediaArticles([]); setWikipediaMessage(null); setWorkspaceView('wikipedia'); setMobileNavOpen(false) }}><Icon name="book" /> <span>Article</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'articles' ? 'active' : ''}`} onClick={() => { setWorkspaceView('articles'); setMobileNavOpen(false) }}><Icon name="book" /> <span>Articles</span></button>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'resources' ? 'active' : ''}`} onClick={() => { setWorkspaceView('resources'); setMobileNavOpen(false) }}><Icon name="folder" /> <span>Saved Resources</span></button>
           <button type="button" className="nav-item nav-icon-item" onClick={() => { setWorkspaceView('homework'); setMobileNavOpen(false) }}><Icon name="folder" /> <span>Files</span></button>
           <div className="nav-section-label">Personal</div>
@@ -2243,7 +2217,7 @@ export default function Page() {
       </aside>
       {mobileNavOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <main className="main" style={{ width: '100%' }}>
-        {workspaceView !== 'chat' ? <div className="workspace-panel-shell"><button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"> <Icon name="arrow-left" /> <span>Back to chat</span></button>{workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}{workspaceView === 'projects' ? renderProjectView() : workspaceView === 'plans' ? renderPlanView() : workspaceView === 'billing' ? renderBillingView() : workspaceView === 'homework' ? renderHomeworkView() : workspaceView === 'practice' ? renderPracticeView() : workspaceView === 'simulations' ? renderExperimentRegistryView() : workspaceView === 'resources' ? renderResourcesView() : workspaceView === 'wikipedia' ? renderWikipediaView() : renderYouTubeView()}</div> : <div className="chat-container" style={{ width: '100%' }}>
+        {workspaceView !== 'chat' ? <div className="workspace-panel-shell"><button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"> <Icon name="arrow-left" /> <span>Back to chat</span></button>{workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}{workspaceView === 'projects' ? renderProjectView() : workspaceView === 'plans' ? renderPlanView() : workspaceView === 'billing' ? renderBillingView() : workspaceView === 'homework' ? renderHomeworkView() : workspaceView === 'practice' ? renderPracticeView() : workspaceView === 'simulations' ? renderExperimentRegistryView() : workspaceView === 'resources' ? renderResourcesView() : workspaceView === 'articles' ? <ArticlesWorkspace apiUrl={API_URL!} session={session} onRequireAuth={() => { setAuthMode('signin'); setShowAuthModal(true) }} /> : renderYouTubeView()}</div> : <div className="chat-container" style={{ width: '100%' }}>
           <div className="chat-area">
             <div className="chat-header">
               <div className="chat-header-left">

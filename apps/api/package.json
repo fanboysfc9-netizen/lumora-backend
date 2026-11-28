@@ -10,6 +10,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc -p tsconfig.json",
     "test:cortex": "ts-node ../../core/cortex-adapt/tests/run-tests.ts",
+    "test:articles": "ts-node src/tests/articles-service.test.ts",
     "test:auth": "ts-node src/tests/auth-boundary.test.ts",
     "test:account": "ts-node src/tests/account-entitlement.test.ts",
     "start": "node dist/apps/api/src/index.js"
