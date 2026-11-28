@@ -10,8 +10,9 @@
 
 import getSystemPrompt, { Mode } from '../../../../core/cognita/systemPrompt'
 import memoryService from '../../../../core/memory/memory.service'
-
-type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+import { ChatMessage } from './types'
+import { generateWithGemini } from './gemini.service'
+import { resolveModelRoute, FALLBACK_MODEL } from './model-resolver'
 
 // Load SDK (CommonJS require; SDK may be absent in dev env)
 let Groq: any
@@ -31,7 +32,7 @@ export function getModel(mode: string): string {
     case 'creative':
       return 'mixtral-8x7b-32768'
     case 'fast':
-      return 'llama-3.1-8b-instant'
+      return 'openai/gpt-oss-20b'
     case 'research':
       return 'llama-3.1-70b-versatile'
     default:
@@ -63,7 +64,7 @@ class GroqService {
     }
 
     try {
-      this.client = new Groq({ apiKey: this.apiKey })
+      this.client = new Groq({ apiKey: this.apiKey, timeout: 30000, maxRetries: 1 })
     } catch (err: any) {
       throw new Error(`Failed to construct Groq client: ${err?.message || String(err)}`)
     }
@@ -105,7 +106,7 @@ class GroqService {
     if (this.availableModels.includes(preferred)) return preferred
 
     // safe fallback preference
-    const fallbackPreferred = 'llama-3.1-8b-instant'
+    const fallbackPreferred = 'openai/gpt-oss-20b'
     if (this.availableModels.includes(fallbackPreferred)) return fallbackPreferred
 
     // finally, use whatever is available
@@ -185,7 +186,7 @@ class GroqService {
       const fallbacksTried: any[] = []
 
       const orderedCandidates: string[] = []
-      const fallbackPreferred = 'llama-3.1-8b-instant'
+      const fallbackPreferred = 'openai/gpt-oss-20b'
       if (this.availableModels && this.availableModels.length > 0) {
         if (this.availableModels.includes(fallbackPreferred) && fallbackPreferred !== primary) orderedCandidates.push(fallbackPreferred)
         for (const m of this.availableModels) {
@@ -214,6 +215,30 @@ class GroqService {
 
       // All fallbacks exhausted
       return { success: false, diagnostic: { primary: diagnostic, fallbacks: fallbacksTried }, availableModels: this.availableModels }
+    }
+  }
+
+  // Solara's explicit Groq emergency path. It intentionally does not auto-switch models.
+  private async createSolaraFallback(messages: ChatMessage[], mode: string) {
+    const groqMessages = messages.map((m) => ({
+      role: m.role,
+      content: m.content
+    }))
+    const completion = await this.client.chat.completions.create({
+      model: FALLBACK_MODEL,
+      messages: groqMessages,
+      temperature: mode === 'research' ? 0.2 : 0.7,
+      max_tokens: mode === 'research' ? 2000 : 1200
+    })
+    const text = completion.choices?.[0]?.message?.content || ''
+    if (!text.trim()) throw new Error('Groq fallback returned an empty response')
+    return {
+      success: true,
+      raw: completion,
+      text,
+      modelUsed: FALLBACK_MODEL,
+      providerUsed: 'groq',
+      fallbackUsed: true
     }
   }
 
@@ -248,8 +273,59 @@ class GroqService {
       { role: 'user', content: message }
     ]
 
-    // Call low-level generator with safe retries
-    const result = await this.createChatCompletion(messages, { mode })
+    // Resolve the assistant/model once. Solara uses Gemini first and Groq only on failure.
+    const route = resolveModelRoute(mode as any)
+    let result: any
+
+    if (route.provider === 'google') {
+      try {
+        const generated = await generateWithGemini(messages, route.model, {
+          temperature: 0.7,
+          maxOutputTokens: 1200
+        })
+        result = {
+          success: true,
+          raw: generated.raw,
+          text: generated.text,
+          modelUsed: generated.modelUsed,
+          providerUsed: 'google',
+          assistant: route.assistant,
+          fallbackUsed: false
+        }
+      } catch (geminiError: any) {
+        const reason = geminiError?.message || String(geminiError)
+        console.error('[Cognita] Solara Gemini primary failed; attempting Groq fallback:', reason)
+        try {
+          result = await this.createSolaraFallback(messages, String(mode))
+          result.assistant = route.assistant
+          result.primaryFailure = { provider: 'google', model: route.model, message: reason }
+        } catch (fallbackError: any) {
+          result = {
+            success: false,
+            diagnostic: {
+              primary: {
+                classification: this.classifyError(reason),
+                message: reason,
+                modelTried: route.model,
+                suggestedSteps: ['Verify GEMINI_API_KEY and Gemini model access.', 'Check Gemini API quota and service status.']
+              },
+              fallback: {
+                classification: this.classifyError(fallbackError?.message || String(fallbackError)),
+                message: fallbackError?.message || String(fallbackError),
+                modelTried: FALLBACK_MODEL,
+                suggestedSteps: ['Verify GROQ_API_KEY and GPT-OSS 20B access.', 'Check Groq quota and service status.']
+              }
+            }
+          }
+        }
+      }
+    } else {
+      result = await this.createChatCompletion(messages, { mode: String(mode), model: route.model })
+      result.assistant = route.assistant
+      result.providerUsed = 'groq'
+    }
+
+    result.assistant = result.assistant || route.assistant
 
     // If success, update memory (in-memory + persisted when conversationId present)
     if (result.success) {

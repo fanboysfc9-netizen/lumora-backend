@@ -36,11 +36,11 @@ class CognitaService {
       const diag: any = aiResult.diagnostic || {}
       const msg = `I couldn't generate a response due to a ${diag.primary?.classification || diag.classification || 'model'} issue. Suggested steps: ${((diag.primary && diag.primary.suggestedSteps) || diag.suggestedSteps || []).slice(0,5).join(' | ')}`
       const formatted = formatResponse(msg, mode)
-      return { mode, raw: aiResult.raw || null, text: '', formatted }
+      return { mode, assistant: aiResult.assistant || null, provider: aiResult.providerUsed || null, model: aiResult.modelUsed || null, fallbackUsed: !!aiResult.fallbackUsed, raw: aiResult.raw || null, text: '', formatted }
     }
 
     const formatted = formatResponse(aiResult.text || '', mode)
-    return { mode, raw: aiResult.raw, text: aiResult.text, formatted }
+    return { mode, assistant: aiResult.assistant, provider: aiResult.providerUsed, model: aiResult.modelUsed, fallbackUsed: !!aiResult.fallbackUsed, raw: aiResult.raw, text: aiResult.text, formatted }
   }
 }
 
