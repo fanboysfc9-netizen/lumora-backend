@@ -10,4 +10,14 @@ services:
     autoDeploy: true
     envVars:
       - key: GROQ_API_KEY
-        value: ""
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: LUMORA_SOLARA_MODEL
+        value: gemini-3.5-flash
+      - key: LUMORA_ELARA_MODEL
+        value: openai/gpt-oss-120b
+      - key: LUMORA_NIRA_MODEL
+        value: qwen/qwen3.8-27b
+      - key: LUMORA_FALLBACK_MODEL
+        value: openai/gpt-oss-20b
