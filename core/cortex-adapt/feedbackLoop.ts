@@ -12,9 +12,18 @@ export async function recordAnswerPreference(options: {
   userId: string
   selected: 'original' | 'alternative'
   alternativeStyle: 'simpler' | 'more_detail'
+  feedbackId?: string
 }) {
-  const { userId, selected, alternativeStyle } = options
+  const { userId, selected, alternativeStyle, feedbackId } = options
   const profile = await getOrCreateProfile(userId)
+  const cleanFeedbackId = feedbackId?.trim().slice(0, 120)
+  const reason = cleanFeedbackId
+    ? `answer-preference:${selected}:${alternativeStyle}:${cleanFeedbackId}`
+    : `answer-preference:${selected}:${alternativeStyle}`
+  if (cleanFeedbackId && Array.isArray(profile.adaptationHistory) && profile.adaptationHistory.some((event) => event.reason === reason)) {
+    return { preferredExplanationDepth: profile.preferredExplanationDepth }
+  }
+
   const alternativeDirection = alternativeStyle === 'simpler' ? -1 : 1
   const direction = selected === 'alternative' ? alternativeDirection : -alternativeDirection
   const previousDepth = profile.preferredExplanationDepth
@@ -23,7 +32,7 @@ export async function recordAnswerPreference(options: {
   await updateProfile(userId, { preferredExplanationDepth: nextDepth })
   await recordAdaptationEvent(userId, {
     timestamp: Date.now(),
-    reason: `answer-preference:${selected}:${alternativeStyle}`,
+    reason,
     delta: { engagementScore: selected === 'alternative' ? 0.02 : 0.01 },
     outcome: 'success'
   })

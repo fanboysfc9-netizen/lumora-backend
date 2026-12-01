@@ -29,6 +29,9 @@ export function toSystemInstruction(decision: AdaptationDecision, profile?: Lear
     } else {
       parts.push('Provide a concise elaboration with a concrete example when helpful.')
     }
+    if (prediction.learnedPreference === 'more_detail') {
+      parts.push('The learner has repeatedly preferred more explanatory detail; add useful context without increasing the task difficulty unnecessarily.')
+    }
   }
 
   if (decision.exampleDensity > 0.5) parts.push('Prefer concrete examples and short analogies.')

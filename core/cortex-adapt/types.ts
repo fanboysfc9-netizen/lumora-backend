@@ -85,6 +85,7 @@ export interface PredictionState {
   overloadRisk: number
   engagementRisk: number
   recommendation: 'simplify' | 'expand' | 'challenge'
+  learnedPreference?: 'simpler' | 'more_detail'
   notes?: string
 }
 

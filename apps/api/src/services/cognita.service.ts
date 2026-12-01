@@ -15,9 +15,15 @@ import { getOrCreateProfile } from 'core/cortex-adapt/learningProfile'
 import { estimateCognitiveState } from 'core/cortex-adapt/cognitiveEngine'
 import { decideAdaptation } from 'core/cortex-adapt/adaptationEngine'
 import { toSystemInstruction } from 'core/cortex-adapt/promptAdapter'
-import { processInteractionOutcome, recordAnswerPreference } from 'core/cortex-adapt/feedbackLoop'
+import { processInteractionOutcome, recordAnswerPreference as recordCoreAnswerPreference } from 'core/cortex-adapt/feedbackLoop'
 import { analyzeConversation } from 'core/cortex-adapt/behaviorAnalyzer'
 import { predictBeforeResponse, adjustDecisionWithPrediction } from 'core/cortex-adapt/predictiveEngine'
+import {
+  learningPreferenceFeatures,
+  NeuralPreferenceModelState,
+  predictNeuralPreference,
+  trainNeuralPreferenceModel
+} from 'core/cortex-adapt/neuralPreferenceModel'
 import globalEngine from 'core/cortex-adapt/globalEngine'
 import { adjustDecisionWithGlobalTrends } from 'core/cortex-adapt/ruleEvolution'
 import knowledgeRouter from 'core/cortex-adapt/knowledgeRouter'
@@ -27,6 +33,7 @@ import { isInternalPromptLeak } from './prompt-output-guard'
 import { LearningContext, learningContextPrompt } from './learning-context.service'
 import { adaptivePromptInstruction, buildAdaptiveLearningSignal, decideNale, updateAdaptiveVortex, NaleDecision } from 'core/cortex-adapt/adaptive-intelligence'
 import { NormalizedMultimodalInput, attachmentSummary } from './multimodal.service'
+import { getLearnerPreferenceModel, learnerPreferenceSummary, saveLearnerPreferenceModel, selectedPreferenceStyle } from './adaptive-neural.service'
 
 function isDefinitionStyleHomework(message: string) {
   const text = String(message || '').toLowerCase()
@@ -76,6 +83,7 @@ class CognitaService {
 
   async handleMessage(options: {
     userId?: string
+    accessToken?: string
     message: string
     conversationId?: string
     mode?: string
@@ -83,7 +91,7 @@ class CognitaService {
     conversationHistory?: Array<{ role: string; text: string }>
     responseStyle?: 'simpler' | 'more_detail'
   }) {
-    const { userId, message, conversationId, mode: providedMode, learningContext, conversationHistory = [], responseStyle } = options
+    const { userId, accessToken, message, conversationId, mode: providedMode, learningContext, conversationHistory = [], responseStyle } = options
 
     // Map frontend mode to internal Mode
     const mapMode = (m?: string): Mode => {
@@ -150,7 +158,21 @@ class CognitaService {
           }
           // Run predictive pre-response heuristics to bias adaptation decisions
           try {
-            approxPrediction = await predictBeforeResponse(message, profile, convBehavior || undefined)
+            let neuralModel: NeuralPreferenceModelState | null = null
+            if (accessToken) {
+              const modelPromise = getLearnerPreferenceModel({ userId, accessToken }).catch((error: any) => {
+                console.warn('[CognitaService] neural preference profile unavailable', {
+                  code: typeof error?.code === 'string' ? error.code : undefined,
+                  status: typeof error?.status === 'number' ? error.status : undefined
+                })
+                return null
+              })
+              neuralModel = await Promise.race([
+                modelPromise,
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 100))
+              ])
+            }
+            approxPrediction = await predictBeforeResponse(message, profile, convBehavior || undefined, neuralModel)
             if (approxPrediction) {
               approxDecision = adjustDecisionWithPrediction(approxDecision, approxPrediction)
             }
@@ -348,13 +370,32 @@ class CognitaService {
 
   async recordAnswerPreference(options: {
     userId: string
+    accessToken: string
     selected: 'original' | 'alternative'
     alternativeStyle: 'simpler' | 'more_detail'
+    feedbackId?: string
   }) {
-    return recordAnswerPreference(options)
+    const { userId, accessToken, selected, alternativeStyle, feedbackId } = options
+    const auth = { userId, accessToken }
+    const profile = await getOrCreateProfile(userId)
+    const currentModel = await getLearnerPreferenceModel(auth)
+    const alreadyLearned = Boolean(feedbackId && currentModel?.feedbackIds.includes(feedbackId))
+    const nextModel = trainNeuralPreferenceModel(
+      currentModel,
+      learningPreferenceFeatures(profile),
+      selectedPreferenceStyle(selected, alternativeStyle),
+      feedbackId
+    )
+    if (!alreadyLearned) await saveLearnerPreferenceModel(auth, nextModel)
+
+    const result = await recordCoreAnswerPreference({ userId, selected, alternativeStyle, feedbackId })
+    return {
+      ...result,
+      preference: learnerPreferenceSummary(nextModel)
+    }
   }
 
-  async handleMultimodalMessage(options: { userId?: string; message?: string; conversationId?: string; mode?: string; learningContext?: LearningContext | null; attachment: NormalizedMultimodalInput }) {
+  async handleMultimodalMessage(options: { userId?: string; accessToken?: string; message?: string; conversationId?: string; mode?: string; learningContext?: LearningContext | null; attachment: NormalizedMultimodalInput }) {
     const { attachment, message = '' } = options
     let attachmentContext = ''
     if (attachment.type === 'image') {

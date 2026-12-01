@@ -1,5 +1,10 @@
 import { LearningProfile, BehaviorSummary, PredictionState, AdaptationDecision } from './types'
 import { clamp } from './scoringSystem'
+import {
+  learningPreferenceFeatures,
+  NeuralPreferenceModelState,
+  predictNeuralPreference
+} from './neuralPreferenceModel'
 
 // Predictive heuristics for Cortex Adapt v3.5 (initial implementation)
 
@@ -16,7 +21,8 @@ function textComplexityScore(text: string) {
 export async function predictBeforeResponse(
   input: string,
   profile: LearningProfile,
-  behavior?: BehaviorSummary
+  behavior?: BehaviorSummary,
+  neuralModel?: NeuralPreferenceModelState | null
 ): Promise<PredictionState> {
   const base: PredictionState = {
     confusionRisk: 0.05,
@@ -66,6 +72,12 @@ export async function predictBeforeResponse(
     if (base.confusionRisk > 0.55 || base.overloadRisk > 0.55) base.recommendation = 'simplify'
     else if (profile && profile.confidenceScore && profile.confidenceScore > 0.75 && base.confusionRisk < 0.2) base.recommendation = 'challenge'
     else base.recommendation = 'expand'
+
+    const learnedPreference = predictNeuralPreference(neuralModel, learningPreferenceFeatures(profile))
+    if (learnedPreference && base.confusionRisk <= 0.55 && base.overloadRisk <= 0.55) {
+      base.learnedPreference = learnedPreference.style
+      if (learnedPreference.style === 'simpler') base.recommendation = 'simplify'
+    }
 
     base.notes = 'heuristic prediction'
   } catch (e) {
@@ -143,6 +155,14 @@ export function generatePreResponseModifiers(prediction: PredictionState) {
 
 export function adjustDecisionWithPrediction(decision: AdaptationDecision, prediction: PredictionState): AdaptationDecision {
   const out: AdaptationDecision = { ...decision }
+
+  if (prediction.learnedPreference === 'simpler') {
+    out.explanationDepth = Math.min(out.explanationDepth, 0.5)
+    out.simplificationIntensity = Math.max(out.simplificationIntensity, 0.45)
+  } else if (prediction.learnedPreference === 'more_detail') {
+    out.explanationDepth = Math.max(out.explanationDepth, 0.65)
+    out.exampleDensity = Math.max(out.exampleDensity, 0.55)
+  }
 
   if (prediction.confusionRisk > 0.6) {
     out.simplificationIntensity = Math.max(out.simplificationIntensity, 0.8)

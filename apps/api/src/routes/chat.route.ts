@@ -7,6 +7,7 @@ import { resolveLearningContext } from '../services/learning-context.service'
 import multer from 'multer'
 import { normalizeUpload } from '../services/multimodal.service'
 import voiceTranscriptionService, { getAudioFileExtension } from '../services/voice-transcription.service'
+import { getLearnerPreferenceModel, learnerPreferenceSummary } from '../services/adaptive-neural.service'
 
 const router = Router()
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 15 * 1024 * 1024 } })
@@ -74,6 +75,7 @@ router.post('/alternative', createOptionalSupabaseAuthMiddleware(), async (req: 
       : null
     const result = await cognitaService.handleMessage({
       userId,
+      accessToken: req.auth?.accessToken,
       message,
       conversationId,
       mode,
@@ -87,6 +89,22 @@ router.post('/alternative', createOptionalSupabaseAuthMiddleware(), async (req: 
   }
 })
 
+router.get('/feedback', authenticateSupabaseRequest, async (req: Request, res: Response) => {
+  try {
+    const userId = req.auth?.userId
+    if (!userId) return res.status(401).json({ error: 'authentication required' })
+    const model = await getLearnerPreferenceModel(req.auth!)
+    return res.json({ ok: true, preference: learnerPreferenceSummary(model) })
+  } catch (error: any) {
+    console.error('chat.feedback_profile error', {
+      name: error?.name || 'Error',
+      code: typeof error?.code === 'string' ? error.code : undefined,
+      status: typeof error?.status === 'number' ? error.status : undefined
+    })
+    return res.status(503).json({ error: 'Your learning preferences could not be loaded right now.' })
+  }
+})
+
 router.post('/feedback', authenticateSupabaseRequest, async (req: Request, res: Response) => {
   const selected = req.body?.selected
   const alternativeStyle = req.body?.alternativeStyle
@@ -96,16 +114,22 @@ router.post('/feedback', authenticateSupabaseRequest, async (req: Request, res: 
   if (alternativeStyle !== 'simpler' && alternativeStyle !== 'more_detail') {
     return res.status(400).json({ error: 'Choose a supported answer style.' })
   }
+  const feedbackId = req.body?.feedbackId
+  if (feedbackId !== undefined && (typeof feedbackId !== 'string' || feedbackId.trim().length === 0 || feedbackId.length > 120)) {
+    return res.status(400).json({ error: 'The feedback reference is invalid.' })
+  }
 
   try {
     const userId = req.auth?.userId
     if (!userId) return res.status(401).json({ error: 'authentication required' })
     const result = await cognitaService.recordAnswerPreference({
       userId,
+      accessToken: req.auth!.accessToken,
       selected,
-      alternativeStyle
+      alternativeStyle,
+      feedbackId: typeof feedbackId === 'string' ? feedbackId.trim() : undefined
     })
-    return res.json({ ok: true, preferredExplanationDepth: result.preferredExplanationDepth })
+    return res.json({ ok: true, preferredExplanationDepth: result.preferredExplanationDepth, preference: result.preference })
   } catch (error: any) {
     console.error('chat.feedback error', { name: error?.name || 'Error' })
     return res.status(500).json({ error: 'Your answer preference could not be saved right now.' })
@@ -155,7 +179,7 @@ router.post('/', createOptionalSupabaseAuthMiddleware(), async (req: Request, re
     const conversationHistory = userId
       ? await supabaseChatService.getHistory({ userId, accessToken: req.auth!.accessToken }, conversationId, 12)
       : null
-    const result = await cognitaService.handleMessage({ userId, message, conversationId, mode: mappedMode, learningContext, conversationHistory: conversationHistory?.history || [] })
+    const result = await cognitaService.handleMessage({ userId, accessToken: req.auth?.accessToken, message, conversationId, mode: mappedMode, learningContext, conversationHistory: conversationHistory?.history || [] })
     logTiming('model_and_adaptation', modelStartedAt)
     if (!userId) {
       logTiming('response', requestStartedAt)
@@ -201,6 +225,7 @@ router.post('/multimodal', createOptionalSupabaseAuthMiddleware(), (req, res, ne
       : `${attachment.filename}${req.body?.message ? `: ${String(req.body.message).slice(0, 4000)}` : ''}`
     const result = await cognitaService.handleMultimodalMessage({
       userId,
+      accessToken: req.auth?.accessToken,
       message: typeof req.body?.message === 'string' ? req.body.message.slice(0, 4000) : '',
       conversationId: typeof req.body?.conversationId === 'string' ? req.body.conversationId : undefined,
       mode: mappedMode,

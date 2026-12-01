@@ -35,5 +35,23 @@ export async function run() {
     'answer preference should be recorded without answer content'
   )
 
+  const deduplicatedDepth = preferenceUpdated.preferredExplanationDepth
+  await recordAnswerPreference({
+    userId,
+    selected: 'alternative',
+    alternativeStyle: 'simpler',
+    feedbackId: 'answer-choice-retry'
+  })
+  const afterFirstIdentifiedChoice = await memoryService.getUserProfile(userId)
+  await recordAnswerPreference({
+    userId,
+    selected: 'alternative',
+    alternativeStyle: 'simpler',
+    feedbackId: 'answer-choice-retry'
+  })
+  const afterDuplicateChoice = await memoryService.getUserProfile(userId)
+  assert(Math.abs(afterFirstIdentifiedChoice.preferredExplanationDepth - (deduplicatedDepth - 0.04)) < 1e-8, 'A new identified answer choice should update depth once')
+  assert(afterDuplicateChoice.preferredExplanationDepth === afterFirstIdentifiedChoice.preferredExplanationDepth, 'Retrying a choice must not apply its learning update twice')
+
   console.log('[PASS] feedbackLoop')
 }

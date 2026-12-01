@@ -7,7 +7,7 @@ import { useAccountState } from '../hooks/use-account-state'
 import { ApiAuthenticationError, authenticatedFetch, AuthenticationRequiredError } from '../utils/api-client'
 import { getTimeGreeting } from '../utils/time-greeting'
 import { userScopedStorageKey } from '../utils/user-scoped-state'
-import { buildWelcomeRecommendation } from '../utils/welcome-recommendation'
+import { AdaptivePreferenceSummary, buildWelcomeRecommendation } from '../utils/welcome-recommendation'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import * as THREE from 'three'
 import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
@@ -555,11 +555,13 @@ function normalizeQuestion(s: string) {
 }
 
 export default function Page() {
-  const { session, loading: authLoading, error: authError, signIn, signUp, signOut, refreshSession } = useSupabaseSession()
+  const { session, loading: authLoading, error: authError, clearError: clearAuthError, signIn, signUp, signOut, refreshSession } = useSupabaseSession()
   const { account, updateProfile } = useAccountState(session, API_URL!)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authFormError, setAuthFormError] = useState<string | null>(null)
+  const [authFormNotice, setAuthFormNotice] = useState<string | null>(null)
+  const [authBusy, setAuthBusy] = useState(false)
   const [showAuthModal, setShowAuthModal] = useState(false)
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
   const [pendingWorkspaceView, setPendingWorkspaceView] = useState<'projects' | 'plans' | 'billing' | null>(null)
@@ -658,6 +660,8 @@ export default function Page() {
     subjects: {} as Record<string, { messages: number; understood: number }>
   }
   const [stats, setStats] = useState(() => defaultStats)
+  const [adaptivePreference, setAdaptivePreference] = useState<AdaptivePreferenceSummary | null>(null)
+  const [adaptivePreferenceStatus, setAdaptivePreferenceStatus] = useState<string | null>(null)
   const [messages, setMessages] = useState<Msg[]>([])
   const [alternativeLoadingId, setAlternativeLoadingId] = useState<string | null>(null)
   const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null)
@@ -928,8 +932,44 @@ export default function Page() {
   }, [session?.user.id])
 
   useEffect(() => {
+    let active = true
+    setAdaptivePreference(null)
+    setAdaptivePreferenceStatus(null)
+    if (!session?.user.id) return () => { active = false }
+
+    authenticatedFetch(`${API_URL}/feedback`, session)
+      .then((response) => readApiJson(response, 'Learning preferences'))
+      .then((payload) => {
+        if (!payload?.ok || !payload.preference) throw new Error(payload?.error || 'Learning preferences are unavailable.')
+        if (!active) return
+        const preference = payload.preference
+        setAdaptivePreference({
+          style: preference.style === 'simpler' || preference.style === 'more_detail' ? preference.style : null,
+          confidence: typeof preference.confidence === 'number' ? preference.confidence : 0,
+          trainingExamples: typeof preference.trainingExamples === 'number' ? preference.trainingExamples : 0
+        })
+      })
+      .catch((error) => {
+        if (!active) return
+        setAdaptivePreferenceStatus('Your learned preferences could not sync right now. Local recommendations will still work.')
+        console.warn('[Adaptive] preference sync failed', {
+          name: error instanceof Error ? error.name : 'Error'
+        })
+      })
+
+    return () => { active = false }
+  }, [session?.user.id, session?.access_token])
+
+  useEffect(() => {
     try { localStorage.setItem('lumora_theme', theme); document.documentElement.classList.toggle('light-theme', theme === 'light') } catch {}
   }, [theme])
+
+  useEffect(() => {
+    const previewUrl = pendingAttachment?.previewUrl
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+    }
+  }, [pendingAttachment?.previewUrl])
 
   function isComplexResponse(text: string) {
     if (!text) return false
@@ -1404,14 +1444,12 @@ export default function Page() {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
     if (!allowed.includes(file.type)) { setAttachmentError("That file type isn't supported."); return }
     if (file.size > 15 * 1024 * 1024) { setAttachmentError('That file is too large to process.'); return }
-    if (pendingAttachment?.previewUrl) URL.revokeObjectURL(pendingAttachment.previewUrl)
     setAttachmentError(null)
     setAttachmentMenuOpen(false)
     setPendingAttachment({ file, kind: file.type.startsWith('image/') ? 'image' : 'document', previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null })
   }
 
   function removeAttachment() {
-    if (pendingAttachment?.previewUrl) URL.revokeObjectURL(pendingAttachment.previewUrl)
     setPendingAttachment(null)
     setAttachmentError(null)
   }
@@ -1419,6 +1457,25 @@ export default function Page() {
   function handleAttachmentInput(event: React.ChangeEvent<HTMLInputElement>) {
     selectAttachment(event.target.files?.[0])
     event.target.value = ''
+  }
+
+  function renderAttachmentPreview(location: 'chat' | 'homework') {
+    if (!pendingAttachment) return null
+    const fileSize = pendingAttachment.file.size >= 1024 * 1024
+      ? `${(pendingAttachment.file.size / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.ceil(pendingAttachment.file.size / 1024)} KB`
+    return (
+      <div className={`attachment-preview ${location === 'homework' ? 'homework-attachment-preview' : ''} ${pendingAttachment.kind === 'image' ? 'image-attachment-preview' : ''}`} role="status">
+        {pendingAttachment.previewUrl
+          ? <img src={pendingAttachment.previewUrl} alt={`Preview of ${pendingAttachment.file.name}`} />
+          : <span className="attachment-file-icon" aria-hidden="true">FILE</span>}
+        <span className="attachment-details">
+          <strong>{pendingAttachment.file.name}</strong>
+          <small>{pendingAttachment.kind === 'image' ? 'Image' : 'Document'} · {fileSize}</small>
+        </span>
+        <button type="button" className="attachment-remove" onClick={removeAttachment} aria-label={`Remove ${pendingAttachment.file.name}`} title="Remove attachment">×</button>
+      </div>
+    )
   }
 
   async function handleSend(overrideText?: string, options?: { displayText?: string; skipUserMessage?: boolean }) {
@@ -1614,22 +1671,35 @@ export default function Page() {
   const activeTutor = tutorForMode(activeMode)
   const userGreeting = getTimeGreeting(now)
   const greeting = displayName ? `${userGreeting}, ${displayName}.` : `${userGreeting}. What would you like to learn?`
-  const welcomeRecommendation = buildWelcomeRecommendation(stats, conversations)
+  const welcomeRecommendation = buildWelcomeRecommendation(stats, conversations, adaptivePreference)
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault()
     setAuthFormError(null)
-    const result = authMode === 'signin'
-      ? await signIn(authEmail.trim(), authPassword)
-      : await signUp(authEmail.trim(), authPassword, termsAccepted)
-    if (result.error) setAuthFormError(result.error.message)
-    else {
-      setAuthPassword('')
-      setShowAuthModal(false)
-      if (pendingWorkspaceView) {
-        setWorkspaceView(pendingWorkspaceView)
-        setPendingWorkspaceView(null)
+    setAuthFormNotice(null)
+    clearAuthError()
+    setAuthBusy(true)
+    try {
+      const result = authMode === 'signin'
+        ? await signIn(authEmail.trim(), authPassword)
+        : await signUp(authEmail.trim(), authPassword, termsAccepted)
+      if (result.error) {
+        setAuthFormError(result.error.message)
+      } else if (authMode === 'signup' && (!('data' in result) || !result.data?.session)) {
+        setAuthFormNotice('Your account was created. Check your email to confirm it, then sign in.')
+        setAuthPassword('')
+      } else {
+        setAuthPassword('')
+        setShowAuthModal(false)
+        if (pendingWorkspaceView) {
+          setWorkspaceView(pendingWorkspaceView)
+          setPendingWorkspaceView(null)
+        }
       }
+    } catch (error) {
+      setAuthFormError(error instanceof Error ? error.message : 'Sign in could not be completed. Please try again.')
+    } finally {
+      setAuthBusy(false)
     }
   }
 
@@ -1809,12 +1879,21 @@ export default function Page() {
         body: JSON.stringify({
           selected,
           alternativeStyle: message.comparison.style,
+          feedbackId: message.id,
           conversationId,
           mode: message.mode || activeMode
         })
       })
       const data = await response.json()
       if (!response.ok || !data?.ok) throw new Error(data?.error || 'Preference could not be saved.')
+      if (data.preference) {
+        setAdaptivePreference({
+          style: data.preference.style === 'simpler' || data.preference.style === 'more_detail' ? data.preference.style : null,
+          confidence: typeof data.preference.confidence === 'number' ? data.preference.confidence : 0,
+          trainingExamples: typeof data.preference.trainingExamples === 'number' ? data.preference.trainingExamples : 0
+        })
+        setAdaptivePreferenceStatus(null)
+      }
       setMessages((current) => current.map((item) => item.id === message.id && item.comparison
         ? { ...item, comparison: { ...item.comparison, feedbackStatus: 'saved' } }
         : item))
@@ -2302,7 +2381,7 @@ export default function Page() {
             <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
             <input ref={documentInputRef} className="sr-only" type="file" accept="application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
           </div>
-          {pendingAttachment && <div className="attachment-preview homework-attachment-preview" role="status">{pendingAttachment.previewUrl ? <img src={pendingAttachment.previewUrl} alt="Attachment preview" /> : <span className="attachment-file-icon" aria-hidden="true">FILE</span>}<span className="attachment-details"><strong>{pendingAttachment.file.name}</strong><small>{Math.ceil(pendingAttachment.file.size / 1024)} KB</small></span><button type="button" className="attachment-remove" onClick={removeAttachment} aria-label="Remove attachment">×</button></div>}
+          {renderAttachmentPreview('homework')}
         </div>
         {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
         <button className="primary-button" type="submit" disabled={isThinking}>Start helper</button>
@@ -2522,7 +2601,7 @@ export default function Page() {
       </aside>
       {mobileNavOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <main className="main" style={{ width: '100%' }}>
-        {workspaceView !== 'chat' ? <div className="workspace-panel-shell"><button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"> <Icon name="arrow-left" /> <span>Back to chat</span></button>{workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}{workspaceView === 'projects' ? renderProjectView() : workspaceView === 'plans' ? renderPlanView() : workspaceView === 'billing' ? renderBillingView() : workspaceView === 'homework' ? renderHomeworkView() : workspaceView === 'practice' ? renderPracticeView() : workspaceView === 'simulations' ? renderExperimentRegistryView() : workspaceView === 'resources' ? renderResourcesView() : workspaceView === 'articles' ? <ArticlesWorkspace apiUrl={API_URL!} session={session} onRequireAuth={() => { setAuthMode('signin'); setShowAuthModal(true) }} /> : renderYouTubeView()}</div> : <div className="chat-container" style={{ width: '100%' }}>
+        {workspaceView !== 'chat' ? <div className="workspace-panel-shell"><button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"> <Icon name="arrow-left" /> <span>Back to chat</span></button>{workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}{workspaceView === 'projects' ? renderProjectView() : workspaceView === 'plans' ? renderPlanView() : workspaceView === 'billing' ? renderBillingView() : workspaceView === 'homework' ? renderHomeworkView() : workspaceView === 'practice' ? renderPracticeView() : workspaceView === 'simulations' ? renderExperimentRegistryView() : workspaceView === 'resources' ? renderResourcesView() : workspaceView === 'articles' ? <ArticlesWorkspace apiUrl={API_URL!} session={session} onRequireAuth={() => { setAuthMode('signin'); setShowAuthModal(true) }} /> : renderYouTubeView()}</div> : <div className={`chat-container${activeTutor === 'Franky' ? ' franky-chat' : ''}`} style={{ width: '100%' }}>
           <div className="chat-area">
             <div className="chat-header">
               <div className="chat-header-left">
@@ -2543,6 +2622,16 @@ export default function Page() {
             </div>
 
             {!session && <div className="anonymous-note">Anonymous mode: your current chat stays in this browser. Sign in to save learning progress.</div>}
+            {activeTutor === 'Franky' && (
+              <section className="franky-studio" aria-label="Franky's creative studio">
+                <span className="franky-studio-mark"><Icon name="spark" /></span>
+                <div className="franky-studio-copy">
+                  <strong>Franky's idea studio</strong>
+                  <span>Explore bold ideas, playful reframes, and unexpected connections.</span>
+                </div>
+                <span className="franky-studio-tag">CREATIVE MODE</span>
+              </section>
+            )}
             {activeProjectContext && (
               <div className="project-context-bar">
                 <div className="project-context-kicker">Project context</div>
@@ -2561,6 +2650,7 @@ export default function Page() {
                   <div className="welcome-title">{greeting}</div>
                   {welcomeRecommendation.personalized && <div className="welcome-recommendation-label">Recommended from {welcomeRecommendation.source}</div>}
                   <div className="welcome-sub" aria-live="polite">{welcomeRecommendation.message}</div>
+                  {adaptivePreferenceStatus && <p className="adaptive-preference-status" role="status">{adaptivePreferenceStatus}</p>}
                   <div className="welcome-actions">
                     {welcomeRecommendation.actions.map((action) => (
                       <button key={action} className="action-btn" onClick={() => handleSend(action)}>{action}</button>
@@ -2625,8 +2715,8 @@ export default function Page() {
               <div ref={lastMessageRef} />
             </div>
 
-            <div className="chat-input">
-              {pendingAttachment && <div className="attachment-preview" role="status">{pendingAttachment.previewUrl ? <img src={pendingAttachment.previewUrl} alt="Attachment preview" /> : <span className="attachment-file-icon" aria-hidden="true">FILE</span>}<span className="attachment-details"><strong>{pendingAttachment.file.name}</strong><small>{Math.ceil(pendingAttachment.file.size / 1024)} KB</small></span><button type="button" className="attachment-remove" onClick={removeAttachment} aria-label="Remove attachment">×</button></div>}
+            <div className={`chat-input${activeTutor === 'Franky' ? ' franky-composer' : ''}`}>
+              {renderAttachmentPreview('chat')}
               {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
               <div className="attachment-picker">
                 <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add attachment" aria-expanded={attachmentMenuOpen}><Icon name="paperclip" /></button>
@@ -2735,15 +2825,16 @@ export default function Page() {
       {showAuthModal && (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setShowAuthModal(false)}>
           <form className="auth-modal" onSubmit={handleSignIn} onMouseDown={(event) => event.stopPropagation()}>
-            <button type="button" className="modal-close" onClick={() => setShowAuthModal(false)} aria-label="Close">×</button>
+            <button type="button" className="modal-close" onClick={() => { setShowAuthModal(false); clearAuthError(); setAuthFormError(null); setAuthFormNotice(null) }} aria-label="Close">×</button>
             <h2>{authMode === 'signin' ? 'Welcome back' : 'Create your free account'}</h2>
             <p>Save conversations, learning progress, study plans, and personalized memory.</p>
-            <input aria-label="Email" type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="Email" required />
-            <input aria-label="Password" type="password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="Password" minLength={6} required />
+            <input aria-label="Email" type="email" value={authEmail} onChange={(event) => { setAuthEmail(event.target.value); setAuthFormError(null); setAuthFormNotice(null); clearAuthError() }} placeholder="Email" required />
+            <input aria-label="Password" type="password" value={authPassword} onChange={(event) => { setAuthPassword(event.target.value); setAuthFormError(null); setAuthFormNotice(null); clearAuthError() }} placeholder="Password" minLength={6} required />
             {authMode === 'signup' && <label className="terms-check"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /> <span>I accept the <a href="/terms">Terms &amp; Conditions</a>.</span></label>}
             {(authFormError || authError) && <div role="alert" className="form-error">{authFormError || authError}</div>}
-            <button className="send-btn" type="submit">{authMode === 'signin' ? 'Sign in' : 'Create account'}</button>
-            <button type="button" className="auth-switch" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthFormError(null) }}>{authMode === 'signin' ? 'Need an account? Sign up' : 'Already have an account? Sign in'}</button>
+            {authFormNotice && <div role="status" className="auth-form-notice">{authFormNotice}</div>}
+            <button className="send-btn" type="submit" disabled={authBusy}>{authBusy ? 'Connecting…' : authMode === 'signin' ? 'Sign in' : 'Create account'}</button>
+            <button type="button" className="auth-switch" disabled={authBusy} onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthFormError(null); setAuthFormNotice(null); clearAuthError() }}>{authMode === 'signin' ? 'Need an account? Sign up' : 'Already have an account? Sign in'}</button>
           </form>
         </div>
       )}

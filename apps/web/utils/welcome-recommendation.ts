@@ -8,6 +8,11 @@ export type WelcomeStats = {
 }
 
 export type WelcomeConversation = { title?: string }
+export type AdaptivePreferenceSummary = {
+  style: 'simpler' | 'more_detail' | null
+  confidence: number
+  trainingExamples: number
+}
 
 export type WelcomeRecommendation = {
   personalized: boolean
@@ -29,7 +34,8 @@ function cleanLabel(value: unknown, maxLength = 72): string | null {
 
 export function buildWelcomeRecommendation(
   stats: WelcomeStats,
-  conversations: WelcomeConversation[] = []
+  conversations: WelcomeConversation[] = [],
+  adaptivePreference?: AdaptivePreferenceSummary | null
 ): WelcomeRecommendation {
   const subjects = Object.entries(stats.subjects || {})
     .map(([name, value]) => ({
@@ -46,6 +52,30 @@ export function buildWelcomeRecommendation(
   const simplerChoices = count(stats.answerPreferences?.simpler)
   const detailedChoices = count(stats.answerPreferences?.more_detail)
   const preferenceCount = simplerChoices + detailedChoices
+
+  if (
+    adaptivePreference &&
+    adaptivePreference.trainingExamples >= 3 &&
+    adaptivePreference.confidence >= 0.58 &&
+    adaptivePreference.style
+  ) {
+    const topicContext = subject ? ` in ${subject}` : ''
+    const simpler = adaptivePreference.style === 'simpler'
+    return {
+      personalized: true,
+      source: 'patterns in your answer feedback',
+      message: simpler
+        ? `Your past choices suggest that clear, simpler explanations help${topicContext}. We can start with an example and build from there.`
+        : `Your past choices suggest you value a little more depth${topicContext}. Let's explore the idea with useful context and an example.`,
+      actions: subject
+        ? simpler
+          ? [`Explain ${subject} simply with an example`, `Give me a short ${subject} recap`, `Ask me one ${subject} practice question`]
+          : [`Explore ${subject} in more depth`, `Show a worked example of ${subject}`, `Give me an application question about ${subject}`]
+        : simpler
+          ? ['Explain a recent idea simply with an example', 'Give me a short recap', 'Ask me one practice question']
+          : ['Explore a recent idea in more depth', 'Show a worked example', 'Give me an application question']
+    }
+  }
 
   if (preferenceCount >= 3) {
     if (simplerChoices > detailedChoices) {

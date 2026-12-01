@@ -34,6 +34,29 @@ test('repeated simpler-answer choices guide the next recommendation', () => {
   assert.match(recommendation.actions[0], /biology/)
 })
 
+test('learned answer patterns personalize recommendations across signed-in devices', () => {
+  const recommendation = buildWelcomeRecommendation(
+    { lastSubject: 'biology' },
+    [],
+    { style: 'simpler', confidence: 0.74, trainingExamples: 5 }
+  )
+
+  assert.equal(recommendation.source, 'patterns in your answer feedback')
+  assert.match(recommendation.message, /simpler explanations help in biology/)
+  assert.match(recommendation.actions[0], /biology/)
+})
+
+test('neural preference recommendations require enough confident feedback', () => {
+  const recommendation = buildWelcomeRecommendation(
+    {},
+    [],
+    { style: 'more_detail', confidence: 0.57, trainingExamples: 10 }
+  )
+
+  assert.equal(recommendation.personalized, false)
+  assert.equal(recommendation.source, 'getting started')
+})
+
 test('default chat analytics do not invent a topic the learner did not choose', () => {
   const recommendation = buildWelcomeRecommendation({
     totalMessages: 2,
