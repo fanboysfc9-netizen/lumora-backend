@@ -11,6 +11,7 @@ npm run dev
 ```
 
 The frontend must be built with `NEXT_PUBLIC_API_URL` set to your backend chat endpoint (for example: `https://your-backend.example.com/api/chat`).
+For Vercel, configure this variable in both the Production and Preview environments; missing it causes the prebuild check to fail before the frontend can deploy.
 
 Supabase browser authentication requires these public, browser-safe variables:
 
