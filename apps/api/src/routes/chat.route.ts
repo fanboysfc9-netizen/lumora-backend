@@ -22,6 +22,7 @@ type PublicChatResponse = {
   mode: string
   assistant?: 'nira' | 'elara' | 'solara'
   provider?: 'gemini' | 'groq'
+  model?: string
   fallbackUsed?: boolean
 }
 
@@ -30,6 +31,7 @@ function toPublicChatResponse(result: {
   mode?: unknown
   assistant?: unknown
   provider?: unknown
+  model?: unknown
   fallbackUsed?: unknown
 }, conversationId?: string): PublicChatResponse {
   const assistant = result.assistant === 'nira' || result.assistant === 'elara' || result.assistant === 'solara'
@@ -38,6 +40,9 @@ function toPublicChatResponse(result: {
   const provider = result.provider === 'gemini' || result.provider === 'groq'
     ? result.provider
     : undefined
+  const model = typeof result.model === 'string' && result.model.length <= 120
+    ? result.model
+    : undefined
   return {
     ok: true,
     answer: typeof result.text === 'string' ? result.text : '',
@@ -45,6 +50,7 @@ function toPublicChatResponse(result: {
     mode: typeof result.mode === 'string' ? result.mode : 'standard',
     ...(assistant ? { assistant } : {}),
     ...(provider ? { provider } : {}),
+    ...(model ? { model } : {}),
     ...(typeof result.fallbackUsed === 'boolean' ? { fallbackUsed: result.fallbackUsed } : {})
   }
 }

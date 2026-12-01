@@ -4,8 +4,8 @@ Run the backend API for Lumora Cognita.
 
 Environment variables (.env):
 
-- `GROQ_API_KEY` — server-side Groq key for Nira, Elara, and Solara's fallback
-- `GEMINI_API_KEY` — server-side Google Gemini key for Solara's primary model
+- `GROQ_API_KEY` — server-side Groq key for Nira, Elara, and Franky's fallback
+- `GEMINI_API_KEY` — server-side Google Gemini key for Franky's primary model
 - `LUMORA_SOLARA_MODEL` — Gemini model ID (default: `gemini-3.6-flash`)
 - `LUMORA_ELARA_MODEL` — Groq model ID (default: `openai/gpt-oss-120b`)
 - `LUMORA_NIRA_MODEL` — Groq model ID (default: `qwen/qwen3.8-27b`)
@@ -57,6 +57,6 @@ Article search and retrieval use the public English Wikipedia REST API. Article 
 
 ## Cognita model routing
 
-The API resolves assistant identity, provider, and model centrally. Solara uses Gemini; on a timeout, rate limit, temporary outage, or unavailable Gemini credentials, it makes one Groq fallback attempt using the same system prompt and conversation context. Invalid requests and safety refusals do not trigger fallback. Elara and Nira use their configured Groq models. Provider logs record only provider/model, outcome, latency, fallback use, and error category; prompts and credentials are not logged or returned to the browser.
+The API resolves assistant identity, provider, and model centrally. Franky uses Gemini; on a timeout, rate limit, temporary outage, or unavailable Gemini credentials, it makes one Groq fallback attempt using the same system prompt and conversation context. Invalid requests and safety refusals do not trigger fallback. Elara and Nira use their configured Groq models. Provider logs record only provider/model, outcome, latency, fallback use, and error category; prompts and credentials are not logged or returned to the browser.
 
 Set `GEMINI_API_KEY` and `GROQ_API_KEY` as Render secrets. Keep all `LUMORA_*_MODEL` values server-side. The requested `gemini-3.5-flash` identifier is deprecated by Google; the default is the documented successor `gemini-3.6-flash`. Confirm configured model IDs are enabled for the relevant provider account before deployment.

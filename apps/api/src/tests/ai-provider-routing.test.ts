@@ -48,7 +48,7 @@ const contextMessages = [
   { role: 'user' as const, content: 'Continue from our conversation.' }
 ]
 
-test('Solara uses Gemini with the Lumora system instruction and reports safe model metadata', async () => {
+test('Franky uses Gemini with the Lumora system instruction and reports safe model metadata', async () => {
   const gemini = fakeGemini(async () => ({ text: 'Gemini response.' }))
   const groq = fakeGroq(async () => completion('Groq fallback should not run.'))
   const service = new GroqService({
@@ -66,13 +66,15 @@ test('Solara uses Gemini with the Lumora system instruction and reports safe mod
   assert.equal(result.providerUsed, 'gemini')
   assert.equal(result.modelUsed, 'gemini-3.6-flash')
   assert.equal(result.fallbackUsed, false)
-  assert.equal(gemini.requests[0].config.systemInstruction, systemMessage)
+  assert.ok(gemini.requests[0].config.systemInstruction.includes(systemMessage))
+  assert.match(gemini.requests[0].config.systemInstruction, /You are Franky/)
+  assert.match(gemini.requests[0].config.systemInstruction, /powered by Google Gemini/)
   assert.deepEqual(gemini.requests[0].contents.map((message: any) => message.role), ['user', 'model', 'user'])
   assert.equal(groq.requests.length, 0)
   assert.equal(JSON.stringify(result).includes('test-gemini-secret'), false)
 })
 
-test('Solara falls back once on a Gemini timeout and preserves conversation context', async () => {
+test('Franky falls back once on a Gemini timeout and preserves conversation context', async () => {
   const gemini = fakeGemini(async () => {
     throw Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' })
   })
@@ -91,10 +93,13 @@ test('Solara falls back once on a Gemini timeout and preserves conversation cont
   assert.equal(result.modelUsed, 'openai/gpt-oss-20b')
   assert.equal(result.fallbackUsed, true)
   assert.equal(groq.requests.length, 1)
-  assert.deepEqual(groq.requests[0].messages, contextMessages)
+  assert.ok(groq.requests[0].messages[0].content.includes(systemMessage))
+  assert.match(groq.requests[0].messages[0].content, /You are Franky/)
+  assert.match(groq.requests[0].messages[0].content, /powered by Groq/)
+  assert.deepEqual(groq.requests[0].messages.slice(1), contextMessages.slice(1))
 })
 
-test('Solara falls back once on a Gemini rate limit', async () => {
+test('Franky falls back once on a Gemini rate limit', async () => {
   const gemini = fakeGemini(async () => {
     throw Object.assign(new Error('rate limited'), { status: 429 })
   })
@@ -112,7 +117,7 @@ test('Solara falls back once on a Gemini rate limit', async () => {
   assert.equal(result.fallbackUsed, true)
 })
 
-test('Solara uses Groq when the Gemini key is missing', async () => {
+test('Franky uses Groq when the Gemini key is missing', async () => {
   const groq = fakeGroq(async () => completion('Fallback without Gemini credentials.'))
   const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
 

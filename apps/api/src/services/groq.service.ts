@@ -127,6 +127,29 @@ export class GroqService {
     this.recordRequest(event)
   }
 
+  private withAssistantIdentity(
+    messages: ChatMessage[],
+    identity: LumoraModel,
+    provider: ModelProvider
+  ): ChatMessage[] {
+    const assistantName = identity === 'solara'
+      ? 'Franky'
+      : identity.charAt(0).toUpperCase() + identity.slice(1)
+    const assistantRole = identity === 'solara'
+      ? 'creative tutor'
+      : identity === 'elara'
+        ? 'structured analysis tutor'
+        : 'balanced tutor'
+    const providerName = provider === 'gemini' ? 'Google Gemini' : 'Groq'
+    const instruction = `Assistant identity: You are ${assistantName}, Lumora Cognita's ${assistantRole}. Keep the established Lumora personality. If asked who you are or which provider generated this response, identify yourself as ${assistantName} and state truthfully that this response is powered by ${providerName}. Do not claim to be ChatGPT, OpenAI, Gemini, or another provider unless that is accurate for this response.`
+    const systemIndex = messages.findIndex((message) => message.role === 'system' && typeof message.content === 'string')
+
+    if (systemIndex < 0) return [{ role: 'system', content: instruction }, ...messages]
+    return messages.map((message, index) => index === systemIndex
+      ? { ...message, content: `${message.content as string}\n\n${instruction}` }
+      : message)
+  }
+
   private async callGemini(
     resolution: ReturnType<typeof resolveLumoraModel>,
     messages: ChatMessage[],
@@ -139,11 +162,12 @@ export class GroqService {
       return { success: false as const, errorCategory }
     }
 
-    const systemInstruction = messages
+    const providerMessages = this.withAssistantIdentity(messages, resolution.identity, 'gemini')
+    const systemInstruction = providerMessages
       .filter((message) => message.role === 'system' && typeof message.content === 'string')
       .map((message) => message.content as string)
       .join('\n\n')
-    const contents = messages
+    const contents = providerMessages
       .filter((message) => message.role !== 'system')
       .map((message) => ({
         role: message.role === 'assistant' ? 'model' as const : 'user' as const,
@@ -181,7 +205,13 @@ export class GroqService {
     }
   }
 
-  private async callGroq(model: string, messages: ChatMessage[], mode: string, fallback: boolean): Promise<ProviderAttemptResult> {
+  private async callGroq(
+    identity: LumoraModel,
+    model: string,
+    messages: ChatMessage[],
+    mode: string,
+    fallback: boolean
+  ): Promise<ProviderAttemptResult> {
     const startedAt = Date.now()
     if (!this.apiKey || !this.client) {
       const errorCategory: ProviderErrorCategory = 'missing_credentials'
@@ -189,9 +219,10 @@ export class GroqService {
       return { success: false as const, errorCategory }
     }
     try {
+      const providerMessages = this.withAssistantIdentity(messages, identity, 'groq')
       const result = await this.client.chat.completions.create({
         model,
-        messages: messages.map((message) => ({
+        messages: providerMessages.map((message) => ({
           role: message.role,
           content: message.content
         })),
@@ -244,14 +275,14 @@ export class GroqService {
 
     const result = resolution.provider === 'gemini'
       ? await this.callGemini(resolution, finalMessages, mode)
-      : await this.callGroq(resolution.model, finalMessages, mode, false)
+      : await this.callGroq(resolution.identity, resolution.model, finalMessages, mode, false)
 
     if (result.success) {
       return { ...result, identity: resolution.identity }
     }
 
     if (resolution.fallback && this.fallbackAllowed(result.errorCategory)) {
-      const fallbackResult = await this.callGroq(resolution.fallback.model, finalMessages, mode, true)
+      const fallbackResult = await this.callGroq(resolution.identity, resolution.fallback.model, finalMessages, mode, true)
       if (fallbackResult.success) return { ...fallbackResult, identity: resolution.identity }
       return {
         success: false,

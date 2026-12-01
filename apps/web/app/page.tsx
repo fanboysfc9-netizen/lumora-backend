@@ -7,6 +7,7 @@ import { useAccountState } from '../hooks/use-account-state'
 import { ApiAuthenticationError, authenticatedFetch, AuthenticationRequiredError } from '../utils/api-client'
 import { getTimeGreeting } from '../utils/time-greeting'
 import { userScopedStorageKey } from '../utils/user-scoped-state'
+import { buildWelcomeRecommendation } from '../utils/welcome-recommendation'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import * as THREE from 'three'
 import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
@@ -22,6 +23,7 @@ type Msg = {
   retryText?: string
   assistant?: string
   provider?: 'gemini' | 'groq'
+  model?: string
   fallbackUsed?: boolean
   comparison?: {
     style: 'simpler' | 'more_detail'
@@ -470,18 +472,18 @@ function MoleculeSimulationCanvas({ molecule, playing }: { molecule: typeof MOLE
   return <canvas ref={canvasRef} className="physics-canvas molecule-canvas" aria-label={`${molecule.name} molecule visualization`} />
 }
 
-type TutorName = 'Nira' | 'Elara' | 'Solara'
+type TutorName = 'Nira' | 'Elara' | 'Franky'
 
 const TUTORS: Array<{ name: TutorName; mode: string; description: string }> = [
   { name: 'Nira', mode: 'nira', description: 'Balanced guidance' },
   { name: 'Elara', mode: 'elara', description: 'Structured analysis' },
-  { name: 'Solara', mode: 'solara', description: 'Idea generation' }
+  { name: 'Franky', mode: 'solara', description: 'Idea generation' }
 ]
 
 function tutorForMode(value: string): TutorName {
   const normalized = value.toLowerCase()
   if (normalized === 'elara' || normalized === 'research') return 'Elara'
-  if (normalized === 'solara' || normalized === 'creative') return 'Solara'
+  if (normalized === 'solara' || normalized === 'creative') return 'Franky'
   return 'Nira'
 }
 
@@ -647,14 +649,26 @@ export default function Page() {
   const [selectedMolecule, setSelectedMolecule] = useState(0)
   const [atomPlaying, setAtomPlaying] = useState(true)
 
-  const defaultStats = { totalMessages: 0, responses: 0, understood: 0, subjects: {} as Record<string, { messages: number; understood: number }> }
+  const defaultStats = {
+    totalMessages: 0,
+    responses: 0,
+    understood: 0,
+    lastSubject: null as string | null,
+    answerPreferences: { simpler: 0, more_detail: 0 },
+    subjects: {} as Record<string, { messages: number; understood: number }>
+  }
   const [stats, setStats] = useState(() => defaultStats)
   const [messages, setMessages] = useState<Msg[]>([])
   const [alternativeLoadingId, setAlternativeLoadingId] = useState<string | null>(null)
   const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null)
-  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false)
+  const [voiceConversationEnabled, setVoiceConversationEnabled] = useState(false)
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
   const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const voiceConversationRef = useRef(false)
+  const voiceTurnTimerRef = useRef<number | null>(null)
+  const voiceTurnPendingRef = useRef(false)
+  const voiceSendRef = useRef<((text: string) => void) | null>(null)
+  const startRecordingRef = useRef<(() => Promise<void>) | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [messageActionError, setMessageActionError] = useState<string | null>(null)
@@ -913,7 +927,14 @@ export default function Page() {
     }
     try {
       const s = localStorage.getItem(userScopedStorageKey('lumora_stats', session.user.id)!)
-      if (s) setStats(JSON.parse(s))
+      if (s) {
+        const savedStats = JSON.parse(s)
+        setStats({
+          ...defaultStats,
+          ...savedStats,
+          answerPreferences: { ...defaultStats.answerPreferences, ...savedStats.answerPreferences }
+        })
+      }
       else setStats(defaultStats)
     } catch (e) {}
     try {
@@ -994,11 +1015,17 @@ export default function Page() {
       r.onresult = (ev: any) => {
         try {
           let interim = ''
+          let receivedFinal = false
+          if (voiceTurnTimerRef.current !== null) {
+            window.clearTimeout(voiceTurnTimerRef.current)
+            voiceTurnTimerRef.current = null
+          }
           for (let i = ev.resultIndex; i < ev.results.length; ++i) {
             const res = ev.results[i]
             const t = (res[0] && res[0].transcript) || ''
             if (res.isFinal) {
               dedupeAppendFinal(t)
+              receivedFinal = true
             } else {
               interim += (interim ? ' ' : '') + t
             }
@@ -1010,30 +1037,58 @@ export default function Page() {
           const base = (preRecordingInputRef.current || '').trim()
           const combined = [base, finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ')
           setInput(combined)
+          if (receivedFinal && voiceConversationRef.current) {
+            voiceTurnTimerRef.current = window.setTimeout(() => {
+              voiceTurnTimerRef.current = null
+              if (!voiceConversationRef.current || !listeningActiveRef.current) return
+              voiceTurnPendingRef.current = true
+              userInitiatedStopRef.current = true
+              try {
+                recognitionRef.current?.stop()
+              } catch (error) {
+                voiceTurnPendingRef.current = false
+                userInitiatedStopRef.current = false
+                setMicError('Could not finish the voice turn. Please try again.')
+              }
+            }, 1200)
+          }
         } catch (e) {}
       }
 
       r.onend = () => {
-        try {
-          if (userInitiatedStopRef.current) {
-            setIsRecording(false)
-            setMicState('processing')
-            stopVADMonitor()
-            stopAnalyser()
-            if (streamRef.current) { try { streamRef.current.getTracks().forEach((t: any) => t.stop()) } catch (_) {} streamRef.current = null }
-            try { markTiming('transcriptReady') } catch (e) {}
-            const base = (preRecordingInputRef.current || '').trim()
-            const finalText = [base, finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ').trim()
-            setInput(finalText)
-            userInitiatedStopRef.current = false
-            listeningActiveRef.current = false
-            setTimeout(() => setMicState('idle'), 600)
+        if (voiceTurnTimerRef.current !== null) {
+          window.clearTimeout(voiceTurnTimerRef.current)
+          voiceTurnTimerRef.current = null
+        }
+        if (userInitiatedStopRef.current || voiceTurnPendingRef.current) {
+          const base = (preRecordingInputRef.current || '').trim()
+          const finalText = [base, finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ').trim()
+          const shouldSend = voiceConversationRef.current && Boolean(finalText)
+          setIsRecording(false)
+          setMicState(shouldSend ? 'processing' : 'idle')
+          stopVADMonitor()
+          stopAnalyser()
+          if (streamRef.current) {
+            streamRef.current.getTracks().forEach((track) => track.stop())
+            streamRef.current = null
+          }
+          try { markTiming('transcriptReady') } catch (e) {}
+          setInput(finalText)
+          userInitiatedStopRef.current = false
+          voiceTurnPendingRef.current = false
+          listeningActiveRef.current = false
+          if (shouldSend) {
+            voiceSendRef.current?.(finalText)
             return
           }
-        } catch (e) {}
+          if (voiceConversationRef.current) resumeVoiceConversation()
+          else setTimeout(() => setMicState('idle'), 600)
+          return
+        }
 
         if (listeningActiveRef.current) {
           setTimeout(() => {
+            if (!listeningActiveRef.current) return
             try { recognitionRef.current && recognitionRef.current.start() } catch (e) { console.warn('restart failed', e) }
           }, RESTART_DELAY_MS)
         } else {
@@ -1043,12 +1098,27 @@ export default function Page() {
       }
 
       r.onerror = (e: any) => {
+        const code = String(e?.error || '')
+        if ((code === 'no-speech' && voiceConversationRef.current) || (code === 'aborted' && userInitiatedStopRef.current)) return
         console.warn('Speech recognition error', e)
-        setMicError(e?.message || e?.error || 'Recognition error')
+        setMicError(e?.message || code || 'Recognition error')
         setMicState('error')
         setIsRecording(false)
+        listeningActiveRef.current = false
+        userInitiatedStopRef.current = false
+        voiceTurnPendingRef.current = false
+        voiceConversationRef.current = false
+        setVoiceConversationEnabled(false)
+        if (voiceTurnTimerRef.current !== null) {
+          window.clearTimeout(voiceTurnTimerRef.current)
+          voiceTurnTimerRef.current = null
+        }
         stopVADMonitor()
         stopAnalyser()
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((track) => track.stop())
+          streamRef.current = null
+        }
       }
 
       recognitionRef.current = r
@@ -1062,6 +1132,7 @@ export default function Page() {
   useEffect(() => {
     ensureRecognition()
     return () => {
+      if (voiceTurnTimerRef.current !== null) window.clearTimeout(voiceTurnTimerRef.current)
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
       if (animationRef.current) cancelAnimationFrame(animationRef.current)
       if (vadIntervalRef.current) { clearInterval(vadIntervalRef.current); vadIntervalRef.current = null }
@@ -1149,7 +1220,11 @@ export default function Page() {
         startAnalyser(streamRef.current!)
       }
       startVADMonitor()
-      try { recognition.start() } catch (e) { console.warn('recognition start skipped', e) }
+      try {
+        recognition.start()
+      } catch (error) {
+        if ((error as { name?: string })?.name !== 'InvalidStateError') throw error
+      }
       setIsRecording(true)
       setMicState('listening')
     } catch (err) {
@@ -1157,10 +1232,13 @@ export default function Page() {
       setMicError((err as any)?.message || 'Microphone access denied')
       setMicState('error')
       setIsRecording(false)
+      voiceConversationRef.current = false
+      setVoiceConversationEnabled(false)
       if (streamRef.current) { try { streamRef.current.getTracks().forEach((t) => t.stop()) } catch (_) {} streamRef.current = null }
       stopAnalyser()
     }
   }, [ensureRecognition, input, isRecording])
+  startRecordingRef.current = startRecording
 
   const stopRecording = useCallback(() => {
     if (!recognitionRef.current) return
@@ -1172,6 +1250,51 @@ export default function Page() {
       console.warn('stopRecording failed', e)
     }
   }, [])
+
+  function resumeVoiceConversation(delay = RESTART_DELAY_MS) {
+    window.setTimeout(() => {
+      if (!voiceConversationRef.current || chatRequestInFlightRef.current) return
+      void startRecordingRef.current?.()
+    }, delay)
+  }
+
+  function toggleVoiceConversation() {
+    if (voiceConversationRef.current) {
+      voiceConversationRef.current = false
+      setVoiceConversationEnabled(false)
+      listeningActiveRef.current = false
+      userInitiatedStopRef.current = true
+      voiceTurnPendingRef.current = false
+      if (voiceTurnTimerRef.current !== null) {
+        window.clearTimeout(voiceTurnTimerRef.current)
+        voiceTurnTimerRef.current = null
+      }
+      if (recognitionRef.current && isRecording) {
+        try { recognitionRef.current.stop() } catch (error) { console.warn('Could not stop voice conversation', error) }
+      }
+      speechUtteranceRef.current = null
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+      setSpeakingMessageId(null)
+      setMicError(null)
+      return
+    }
+
+    if (!ensureRecognition()) {
+      setMicError('Voice conversation requires a browser with speech recognition support.')
+      setMicState('error')
+      return
+    }
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setMicError('Voice conversation requires speech playback support in this browser.')
+      setMicState('error')
+      return
+    }
+
+    setMicError(null)
+    voiceConversationRef.current = true
+    setVoiceConversationEnabled(true)
+    void startRecording()
+  }
 
   function interceptSpecialQuestions(text: string): string | null {
     const n = normalizeQuestion(text)
@@ -1390,14 +1513,19 @@ export default function Page() {
     const messageStamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const userMsg: Msg = { role: 'user', text: displayText, id: `u-${messageStamp}`, subject, mode: activeMode }
     if (!options?.skipUserMessage) setMessages((m) => [...m, userMsg])
-    try { setStats((s) => { const ns = { ...s, totalMessages: s.totalMessages + 1 }; const key = userScopedStorageKey('lumora_stats', session?.user.id); if (key) localStorage.setItem(key, JSON.stringify(ns)); return ns }) } catch {}
+    saveStats((previous: typeof stats) => ({
+      ...previous,
+      totalMessages: previous.totalMessages + 1,
+      lastSubject: activeProjectContext?.subject || previous.lastSubject
+    }))
 
     const local = pendingAttachment ? null : interceptSpecialQuestions(text)
     if (local) {
       const assistantLocal: Msg = { role: 'assistant', text: local, id: `a-local-${messageStamp}`, subject, mode: activeMode }
       setMessages((m) => [...m, assistantLocal])
+      if (voiceConversationRef.current) speakMessage(assistantLocal)
       const isEduLocal = isComplexResponse(assistantLocal.text) || activeMode === 'research'
-      recordResponseReceived(assistantLocal.id!, subject, assistantLocal.text, isEduLocal)
+      recordResponseReceived(assistantLocal.id!, activeProjectContext?.subject || subject, assistantLocal.text, isEduLocal)
       maybeAskUnderstandingCheck(assistantLocal, isEduLocal)
       chatRequestInFlightRef.current = false
       return
@@ -1408,6 +1536,7 @@ export default function Page() {
       const topic = learningMatch[1]
       const assistantMsg: Msg = { role: 'assistant', text: `Let's set up a learning project for ${topic}. Add a goal and a few topics when you are ready.`, id: `a-project-${messageStamp}`, subject: topic, mode: activeMode }
       setMessages((m) => [...m, assistantMsg])
+      if (voiceConversationRef.current) speakMessage(assistantMsg)
       setProjectTitle(`Learn ${topic.charAt(0).toUpperCase() + topic.slice(1)}`)
       setProjectSubject(topic)
       setProjectDescription(`Build confidence with ${topic}.`)
@@ -1451,14 +1580,15 @@ export default function Page() {
           mode: activeMode,
           ...(typeof data.assistant === 'string' ? { assistant: data.assistant } : {}),
           ...(data.provider === 'gemini' || data.provider === 'groq' ? { provider: data.provider } : {}),
+          ...(typeof data.model === 'string' ? { model: data.model } : {}),
           ...(data.fallbackUsed === true ? { fallbackUsed: true } : {}),
           ...(attachment ? {} : { retryText: text })
         }
         setMessages((m) => [...m, assistantMsg])
-        if (voiceRepliesEnabled) speakMessage(assistantMsg)
+        if (voiceConversationRef.current) speakMessage(assistantMsg)
         setMode(data.mode || activeMode || 'chat')
         const isEdu = isComplexResponse(assistantText) || activeMode === 'research'
-        recordResponseReceived(assistantMsg.id!, subject, assistantText, isEdu)
+        recordResponseReceived(assistantMsg.id!, requestSubject, assistantText, isEdu)
         maybeAskUnderstandingCheck(assistantMsg, isEdu)
         if (requestSession && data.conversationId) {
           void authenticatedFetch(`${API_URL!}/conversations`, requestSession)
@@ -1481,23 +1611,29 @@ export default function Page() {
       chatRequestInFlightRef.current = false
     }
   }
+  voiceSendRef.current = (text) => { void handleSend(text) }
 
   function saveStats(ns: any) {
-    try {
-      const key = userScopedStorageKey('lumora_stats', session?.user.id)
-      if (key) localStorage.setItem(key, JSON.stringify(ns))
-    } catch {}
-    setStats(ns)
+    setStats((previous) => {
+      const next = typeof ns === 'function' ? ns(previous) : ns
+      try {
+        const key = userScopedStorageKey('lumora_stats', session?.user.id)
+        if (key) localStorage.setItem(key, JSON.stringify(next))
+      } catch {}
+      return next
+    })
   }
 
   function recordResponseReceived(messageId: string, subj: string, text?: string, isEdu?: boolean) {
     try {
       saveStats((prev: any) => {
-        const next = { ...prev }
+        const next = { ...prev, subjects: { ...(prev.subjects || {}) } }
         next.responses = (next.responses || 0) + 1
-        if (!next.subjects) next.subjects = {}
-        if (!next.subjects[subj]) next.subjects[subj] = { messages: 0, understood: 0 }
-        next.subjects[subj].messages = (next.subjects[subj].messages || 0) + 1
+        if (activeProjectContext?.subject) next.lastSubject = activeProjectContext.subject
+        next.subjects[subj] = {
+          ...(next.subjects[subj] || { messages: 0, understood: 0 }),
+          messages: (next.subjects[subj]?.messages || 0) + 1
+        }
         if (isEdu || isComplexResponse(text || '')) next.eduResponses = (next.eduResponses || 0) + 1
         return next
       })
@@ -1551,6 +1687,7 @@ export default function Page() {
   const activeTutor = tutorForMode(activeMode)
   const userGreeting = getTimeGreeting(now)
   const greeting = displayName ? `${userGreeting}, ${displayName}.` : `${userGreeting}. What would you like to learn?`
+  const welcomeRecommendation = buildWelcomeRecommendation(stats, conversations)
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault()
@@ -1621,14 +1758,15 @@ export default function Page() {
   }
 
   function speakMessage(message: Msg) {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setMessageActionError('Read aloud is not supported in this browser.')
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setMessageActionError('Spoken replies are not supported in this browser.')
       return
     }
     if (speakingMessageId === message.id) {
       window.speechSynthesis.cancel()
       speechUtteranceRef.current = null
       setSpeakingMessageId(null)
+      if (voiceConversationRef.current) resumeVoiceConversation()
       return
     }
 
@@ -1648,6 +1786,7 @@ export default function Page() {
       if (speechUtteranceRef.current === utterance) {
         speechUtteranceRef.current = null
         setSpeakingMessageId(null)
+        if (voiceConversationRef.current) resumeVoiceConversation(450)
       }
     }
     utterance.onerror = () => {
@@ -1655,12 +1794,20 @@ export default function Page() {
         speechUtteranceRef.current = null
         setSpeakingMessageId(null)
         setMessageActionError('Read aloud stopped unexpectedly. Please try again.')
+        if (voiceConversationRef.current) resumeVoiceConversation(450)
       }
     }
     speechUtteranceRef.current = utterance
     setSpeakingMessageId(message.id || null)
     setMessageActionError(null)
-    window.speechSynthesis.speak(utterance)
+    try {
+      window.speechSynthesis.speak(utterance)
+    } catch (error) {
+      speechUtteranceRef.current = null
+      setSpeakingMessageId(null)
+      setMessageActionError('Spoken reply could not start in this browser.')
+      if (voiceConversationRef.current) resumeVoiceConversation(450)
+    }
   }
 
   async function generateAnswerAlternative(message: Msg, style: 'simpler' | 'more_detail') {
@@ -1709,7 +1856,24 @@ export default function Page() {
     setMessages((current) => current.map((item) => item.id === message.id
       ? { ...item, comparison: { ...item.comparison!, selected, feedbackStatus: status } }
       : item))
-    if (!session || !API_URL) return
+    const saveLocalPreference = () => {
+      const style = selected === 'alternative'
+        ? message.comparison!.style
+        : message.comparison!.style === 'simpler' ? 'more_detail' : 'simpler'
+      saveStats((previous: typeof stats) => ({
+        ...previous,
+        answerPreferences: {
+          ...previous.answerPreferences,
+          [style]: previous.answerPreferences[style] + 1
+        }
+      }))
+    }
+
+    if (!session) {
+      saveLocalPreference()
+      return
+    }
+    if (!API_URL) return
 
     setFeedbackSavingId(message.id)
     try {
@@ -1727,6 +1891,7 @@ export default function Page() {
       setMessages((current) => current.map((item) => item.id === message.id && item.comparison
         ? { ...item, comparison: { ...item.comparison, feedbackStatus: 'saved' } }
         : item))
+      saveLocalPreference()
     } catch (error) {
       setMessages((current) => current.map((item) => item.id === message.id && item.comparison
         ? { ...item, comparison: { ...item.comparison, selected: undefined, feedbackStatus: 'error' } }
@@ -2092,7 +2257,7 @@ export default function Page() {
         description: 'Get started with the essential learning tools.',
         features: [
           'Image and data analysis: 5 uses every 12 hours',
-          'Elara and Solara: 5 messages; Nira is free',
+          'Elara and Franky: 5 messages; Nira is free',
           'Video search: 5 searches per day',
           'Simulations: 5 accesses every 12 hours',
           'Homework Helper: 5 accesses every 12 hours'
@@ -2104,7 +2269,7 @@ export default function Page() {
         description: 'Twice the Free plan limits for more room to learn.',
         features: [
           'Image and data analysis: 10 uses every 12 hours',
-          'Elara and Solara: 10 messages; Nira is free',
+          'Elara and Franky: 10 messages; Nira is free',
           'Video search: 10 searches per day',
           'Simulations: 10 accesses every 12 hours',
           'Homework Helper: 10 accesses every 12 hours'
@@ -2115,7 +2280,7 @@ export default function Page() {
         price: 'GHC 99',
         description: 'More access for focused, ongoing study.',
         features: [
-          'Unlimited Elara and Solara messages',
+          'Unlimited Elara and Franky messages',
           'Image and data analysis: unlimited',
           'Video search: 50 searches per day',
           'Simulations: 20 accesses',
@@ -2467,12 +2632,12 @@ export default function Page() {
               <div className="welcome-hero" role="region" aria-label="Welcome">
                 <div className="welcome-card">
                   <div className="welcome-title">{greeting}</div>
-                  <div className="welcome-sub">What is on your mind?</div>
+                  {welcomeRecommendation.personalized && <div className="welcome-recommendation-label">Recommended from {welcomeRecommendation.source}</div>}
+                  <div className="welcome-sub" aria-live="polite">{welcomeRecommendation.message}</div>
                   <div className="welcome-actions">
-                    <button className="action-btn" onClick={() => handleSend('Explain a concept')}>Explain a concept</button>
-                    <button className="action-btn" onClick={() => handleSend('Help me study')}>Help me study</button>
-                    <button className="action-btn" onClick={() => handleSend('Build a learning plan')}>Build a learning plan</button>
-                    <button className="action-btn" onClick={() => handleSend('Analyze a document')}>Analyze a document</button>
+                    {welcomeRecommendation.actions.map((action) => (
+                      <button key={action} className="action-btn" onClick={() => handleSend(action)}>{action}</button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -2493,7 +2658,7 @@ export default function Page() {
                       {m.role === 'assistant' ? renderParsedText(m.text) : <div className="whitespace-pre-line">{m.text}</div>}
                     </div>
                     {m.role === 'assistant' && m.provider && <span className="provider-attribution">
-                      {m.assistant ? `${m.assistant.charAt(0).toUpperCase()}${m.assistant.slice(1)} · ` : ''}{m.provider === 'gemini' ? 'Google Gemini' : 'Groq'}{m.fallbackUsed ? ' · fallback' : ''}
+                      {m.assistant ? `${m.assistant.charAt(0).toUpperCase()}${m.assistant.slice(1)} · ` : ''}{m.provider === 'gemini' ? 'Google Gemini' : 'Groq'}{m.model ? ` · ${m.model}` : ''}{m.fallbackUsed ? ' · fallback' : ''}
                     </span>}
                     <div className="message-actions">
                       <button type="button" onClick={() => void copyMessage(m, messageKey)}>{copiedMessageId === messageKey ? 'Copied' : 'Copy'}</button>
@@ -2556,7 +2721,7 @@ export default function Page() {
                 <button
                   className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
                   onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
-                  title={micState === 'listening' ? 'Stop recording' : 'Start voice input'}
+                  title={micState === 'listening' ? (voiceConversationEnabled ? 'Send this voice turn' : 'Stop recording') : 'Start voice input'}
                   aria-pressed={micState === 'listening'}
                 >
                   <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
@@ -2575,20 +2740,24 @@ export default function Page() {
 
               <button
                 type="button"
-                className={`voice-replies-toggle ${voiceRepliesEnabled ? 'active' : ''}`}
-                onClick={() => {
-                  if (voiceRepliesEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                    window.speechSynthesis.cancel()
-                    speechUtteranceRef.current = null
-                    setSpeakingMessageId(null)
-                  }
-                  setVoiceRepliesEnabled(!voiceRepliesEnabled)
-                }}
-                aria-pressed={voiceRepliesEnabled}
-                title="Toggle spoken AI replies"
+                className={`voice-conversation-toggle ${voiceConversationEnabled ? 'active' : ''}`}
+                onClick={toggleVoiceConversation}
+                aria-pressed={voiceConversationEnabled}
+                title={voiceConversationEnabled ? 'Turn off hands-free voice conversation' : 'Start hands-free voice conversation'}
               >
-                {voiceRepliesEnabled ? 'Voice on' : 'Voice off'}
+                {voiceConversationEnabled ? 'Voice chat on' : 'Voice chat'}
               </button>
+              {(voiceConversationEnabled || micError) && (
+                <div className={`voice-conversation-status${micError ? ' error' : ''}`} role={micError ? 'alert' : 'status'}>
+                  {micError || (micState === 'listening'
+                    ? 'Listening. Pause when you finish; I’ll send your turn and speak the reply.'
+                    : speakingMessageId
+                      ? 'Speaking your reply…'
+                    : micState === 'processing'
+                      ? 'Sending your voice message…'
+                      : 'Voice conversation is ready.')}
+                </div>
+              )}
 
               <button
                 onClick={() => handleSend()}
