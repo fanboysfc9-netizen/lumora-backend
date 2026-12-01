@@ -665,7 +665,6 @@ export default function Page() {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
   const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
   const voiceConversationRef = useRef(false)
-  const voiceTurnTimerRef = useRef<number | null>(null)
   const voiceTurnPendingRef = useRef(false)
   const voiceSendRef = useRef<((text: string) => void) | null>(null)
   const startRecordingRef = useRef<(() => Promise<void>) | null>(null)
@@ -685,7 +684,8 @@ export default function Page() {
   const [isThinking, setIsThinking] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const lastMessageRef = useRef<HTMLDivElement | null>(null)
-  const recognitionRef = useRef<any>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
   const cameraInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const documentInputRef = useRef<HTMLInputElement | null>(null)
@@ -698,7 +698,6 @@ export default function Page() {
   const streamRef = useRef<MediaStream | null>(null)
   const barsRef = useRef<HTMLDivElement | null>(null)
   const preRecordingInputRef = useRef<string>('')
-  const lastInterimRef = useRef<string>('')
   const voiceTimingRef = useRef<Record<string, number>>({})
   function markTiming(name: string) {
     try {
@@ -707,9 +706,6 @@ export default function Page() {
       console.log('[voice]', name, voiceTimingRef.current[name])
     } catch (e) {}
   }
-  // Speech buffering and VAD refs
-  const finalTranscriptRef = useRef<string>('')
-  const interimTranscriptRef = useRef<string>('')
   const listeningActiveRef = useRef<boolean>(false)
   const userInitiatedStopRef = useRef<boolean>(false)
   const vadIntervalRef = useRef<number | null>(null)
@@ -718,26 +714,6 @@ export default function Page() {
   const VAD_CHECK_INTERVAL_MS = 150
   const VAD_AMPLITUDE_THRESHOLD = 0.012
   const RESTART_DELAY_MS = 300
-
-  function dedupeAppendFinal(newPart: string) {
-    try {
-      const np = (newPart || '').trim()
-      if (!np) return
-      const existing = (finalTranscriptRef.current || '').trim()
-      if (!existing) { finalTranscriptRef.current = np; return }
-      const exWords = existing.split(/\s+/).filter(Boolean)
-      const newWords = np.split(/\s+/).filter(Boolean)
-      const maxCheck = Math.min(exWords.length, newWords.length, 6)
-      let overlap = 0
-      for (let k = maxCheck; k > 0; k--) {
-        const exSuffix = exWords.slice(exWords.length - k).join(' ').toLowerCase()
-        const newPrefix = newWords.slice(0, k).join(' ').toLowerCase()
-        if (exSuffix === newPrefix) { overlap = k; break }
-      }
-      const toAppend = newWords.slice(overlap).join(' ')
-      finalTranscriptRef.current = (existing + (toAppend ? ' ' + toAppend : '')).trim()
-    } catch (e) {}
-  }
 
   function startVADMonitor() {
     if (vadIntervalRef.current) return
@@ -757,11 +733,20 @@ export default function Page() {
         if (rms > VAD_AMPLITUDE_THRESHOLD) {
           lastVoiceTimeRef.current = Date.now()
           try { if (!voiceTimingRef.current.speechDetected) markTiming('speechDetected') } catch (e) {}
-        } else {
-          if (listeningActiveRef.current && Date.now() - lastVoiceTimeRef.current > SILENCE_TIMEOUT_MS) {
-            // considered silence — gracefully stop recognition to finalize
-            userInitiatedStopRef.current = true
-            try { recognitionRef.current && recognitionRef.current.stop() } catch (e) {}
+        } else if (
+          listeningActiveRef.current &&
+          voiceConversationRef.current &&
+          voiceTimingRef.current.speechDetected &&
+          Date.now() - lastVoiceTimeRef.current > SILENCE_TIMEOUT_MS
+        ) {
+          userInitiatedStopRef.current = true
+          voiceTurnPendingRef.current = true
+          listeningActiveRef.current = false
+          try {
+            if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
+          } catch (error) {
+            setMicError('Could not finish the voice turn. Please try again.')
+            setMicState('error')
           }
         }
       } catch (e) {}
@@ -986,160 +971,55 @@ export default function Page() {
     textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
   }, [input])
 
-  const ensureRecognition = useCallback(() => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SpeechRecognition) {
-      recognitionRef.current = null
-      return null
+  const transcribeAudio = useCallback(async (audio: Blob) => {
+    const extensionByMimeType: Record<string, string> = {
+      'audio/flac': 'flac',
+      'audio/mp4': 'mp4',
+      'audio/mpeg': 'mp3',
+      'audio/ogg': 'ogg',
+      'audio/wav': 'wav',
+      'audio/webm': 'webm',
+      'audio/x-wav': 'wav'
     }
+    const mimeType = audio.type.split(';', 1)[0].trim().toLowerCase() || 'audio/webm'
+    const extension = extensionByMimeType[mimeType]
+    if (!extension) throw new Error('This browser produced an unsupported audio format. Please try another browser.')
 
-    if (recognitionRef.current) return recognitionRef.current
-
+    const form = new FormData()
+    form.append('audio', audio, `voice.${extension}`)
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 30_000)
     try {
-      const r = new SpeechRecognition()
-      r.lang = 'en-US'
-      r.interimResults = true
-      r.continuous = true
-      r.maxAlternatives = 1
-
-      r.onstart = () => {
-        setIsRecording(true)
-        setMicState('listening')
-        setMicError(null)
-        listeningActiveRef.current = true
-        userInitiatedStopRef.current = false
-        lastVoiceTimeRef.current = Date.now()
-        try { voiceTimingRef.current = {}; markTiming('micStart'); voiceTimingRef.current.sessionId = Date.now() } catch (e) {}
+      const response = session
+        ? await authenticatedFetch(`${API_URL!}/transcribe`, session, { method: 'POST', body: form, signal: controller.signal })
+        : await fetch(`${API_URL!}/transcribe`, { method: 'POST', body: form, signal: controller.signal })
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.ok || typeof data.transcript !== 'string') {
+        throw new Error(data?.error || 'Voice transcription is unavailable right now. Please try again.')
       }
-
-      r.onresult = (ev: any) => {
-        try {
-          let interim = ''
-          let receivedFinal = false
-          if (voiceTurnTimerRef.current !== null) {
-            window.clearTimeout(voiceTurnTimerRef.current)
-            voiceTurnTimerRef.current = null
-          }
-          for (let i = ev.resultIndex; i < ev.results.length; ++i) {
-            const res = ev.results[i]
-            const t = (res[0] && res[0].transcript) || ''
-            if (res.isFinal) {
-              dedupeAppendFinal(t)
-              receivedFinal = true
-            } else {
-              interim += (interim ? ' ' : '') + t
-            }
-          }
-          interim = interim.trim()
-          interimTranscriptRef.current = interim
-          lastInterimRef.current = interim
-          try { if (interim && !voiceTimingRef.current.firstInterim) markTiming('firstInterim') } catch (e) {}
-          const base = (preRecordingInputRef.current || '').trim()
-          const combined = [base, finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ')
-          setInput(combined)
-          if (receivedFinal && voiceConversationRef.current) {
-            voiceTurnTimerRef.current = window.setTimeout(() => {
-              voiceTurnTimerRef.current = null
-              if (!voiceConversationRef.current || !listeningActiveRef.current) return
-              voiceTurnPendingRef.current = true
-              userInitiatedStopRef.current = true
-              try {
-                recognitionRef.current?.stop()
-              } catch (error) {
-                voiceTurnPendingRef.current = false
-                userInitiatedStopRef.current = false
-                setMicError('Could not finish the voice turn. Please try again.')
-              }
-            }, 1200)
-          }
-        } catch (e) {}
-      }
-
-      r.onend = () => {
-        if (voiceTurnTimerRef.current !== null) {
-          window.clearTimeout(voiceTurnTimerRef.current)
-          voiceTurnTimerRef.current = null
-        }
-        if (userInitiatedStopRef.current || voiceTurnPendingRef.current) {
-          const base = (preRecordingInputRef.current || '').trim()
-          const finalText = [base, finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ').trim()
-          const shouldSend = voiceConversationRef.current && Boolean(finalText)
-          setIsRecording(false)
-          setMicState(shouldSend ? 'processing' : 'idle')
-          stopVADMonitor()
-          stopAnalyser()
-          if (streamRef.current) {
-            streamRef.current.getTracks().forEach((track) => track.stop())
-            streamRef.current = null
-          }
-          try { markTiming('transcriptReady') } catch (e) {}
-          setInput(finalText)
-          userInitiatedStopRef.current = false
-          voiceTurnPendingRef.current = false
-          listeningActiveRef.current = false
-          if (shouldSend) {
-            voiceSendRef.current?.(finalText)
-            return
-          }
-          if (voiceConversationRef.current) resumeVoiceConversation()
-          else setTimeout(() => setMicState('idle'), 600)
-          return
-        }
-
-        if (listeningActiveRef.current) {
-          setTimeout(() => {
-            if (!listeningActiveRef.current) return
-            try { recognitionRef.current && recognitionRef.current.start() } catch (e) { console.warn('restart failed', e) }
-          }, RESTART_DELAY_MS)
-        } else {
-          setIsRecording(false)
-          setMicState('idle')
-        }
-      }
-
-      r.onerror = (e: any) => {
-        const code = String(e?.error || '')
-        if ((code === 'no-speech' && voiceConversationRef.current) || (code === 'aborted' && userInitiatedStopRef.current)) return
-        console.warn('Speech recognition error', e)
-        setMicError(e?.message || code || 'Recognition error')
-        setMicState('error')
-        setIsRecording(false)
-        listeningActiveRef.current = false
-        userInitiatedStopRef.current = false
-        voiceTurnPendingRef.current = false
-        voiceConversationRef.current = false
-        setVoiceConversationEnabled(false)
-        if (voiceTurnTimerRef.current !== null) {
-          window.clearTimeout(voiceTurnTimerRef.current)
-          voiceTurnTimerRef.current = null
-        }
-        stopVADMonitor()
-        stopAnalyser()
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach((track) => track.stop())
-          streamRef.current = null
-        }
-      }
-
-      recognitionRef.current = r
-      return r
-    } catch (e) {
-      recognitionRef.current = null
-      return null
+      const transcript = data.transcript.trim()
+      if (!transcript) throw new Error('No speech was detected. Please try again.')
+      return transcript
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Voice transcription timed out. Please try again.')
+      if (error instanceof TypeError) throw new Error('Could not reach voice transcription. Check your connection and try again.')
+      throw error
+    } finally {
+      window.clearTimeout(timeout)
     }
+  }, [session])
+
+  useEffect(() => () => {
+    listeningActiveRef.current = false
+    userInitiatedStopRef.current = false
+    voiceTurnPendingRef.current = false
+    if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+    if (animationRef.current) cancelAnimationFrame(animationRef.current)
+    if (vadIntervalRef.current) { clearInterval(vadIntervalRef.current); vadIntervalRef.current = null }
+    if (streamRef.current) { try { streamRef.current.getTracks().forEach((track) => track.stop()) } catch (_) {} streamRef.current = null }
+    if (audioContextRef.current) { try { audioContextRef.current.close() } catch (_) {} audioContextRef.current = null }
   }, [])
-
-  useEffect(() => {
-    ensureRecognition()
-    return () => {
-      if (voiceTurnTimerRef.current !== null) window.clearTimeout(voiceTurnTimerRef.current)
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
-      if (animationRef.current) cancelAnimationFrame(animationRef.current)
-      if (vadIntervalRef.current) { clearInterval(vadIntervalRef.current); vadIntervalRef.current = null }
-      if (streamRef.current) { try { streamRef.current.getTracks().forEach((t: any) => t.stop()) } catch (_) {} streamRef.current = null }
-      if (audioContextRef.current) { try { audioContextRef.current.close() } catch (_) {} audioContextRef.current = null }
-    }
-  }, [ensureRecognition])
 
   // Audio analyser + waveform helpers
   function startAnalyser(stream: MediaStream) {
@@ -1195,59 +1075,116 @@ export default function Page() {
   }
 
   const startRecording = useCallback(async () => {
-    if (isRecording) return
+    if (isRecording || mediaRecorderRef.current?.state === 'recording') return
 
-    const recognition = ensureRecognition()
-    if (!recognition) {
-      setMicError('Speech recognition not supported in this browser')
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setMicError('Voice recording is not supported in this browser.')
       setMicState('error')
       return
     }
 
     setMicError(null)
     preRecordingInputRef.current = input || ''
-    finalTranscriptRef.current = ''
-    interimTranscriptRef.current = ''
     userInitiatedStopRef.current = false
+    voiceTurnPendingRef.current = false
     listeningActiveRef.current = true
 
     try {
-      if (!streamRef.current) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        streamRef.current = stream
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      const supportedMimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus']
+        .find((mimeType) => MediaRecorder.isTypeSupported(mimeType))
+      const recorder = supportedMimeType
+        ? new MediaRecorder(stream, { mimeType: supportedMimeType })
+        : new MediaRecorder(stream)
+      audioChunksRef.current = []
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) audioChunksRef.current.push(event.data)
       }
-      if (!audioContextRef.current || !analyserRef.current) {
-        startAnalyser(streamRef.current!)
+      recorder.onstop = () => {
+        const shouldTranscribe = userInitiatedStopRef.current || voiceTurnPendingRef.current
+        const shouldSend = voiceConversationRef.current && voiceTurnPendingRef.current
+        const base = preRecordingInputRef.current.trim()
+        const audio = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' })
+        audioChunksRef.current = []
+        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null
+        setIsRecording(false)
+        listeningActiveRef.current = false
+        userInitiatedStopRef.current = false
+        voiceTurnPendingRef.current = false
+        stopAnalyser()
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((track) => track.stop())
+          streamRef.current = null
+        }
+        if (!shouldTranscribe) return
+        setMicState('processing')
+        void transcribeAudio(audio).then((transcript) => {
+          const finalText = [base, transcript].filter(Boolean).join(' ').trim()
+          markTiming('transcriptReady')
+          setInput(finalText)
+          if (shouldSend && voiceConversationRef.current) voiceSendRef.current?.(finalText)
+          else setMicState('idle')
+        }).catch((error) => {
+          setMicError(error instanceof Error ? error.message : 'Voice transcription failed. Please try again.')
+          setMicState('error')
+          if (shouldSend) {
+            voiceConversationRef.current = false
+            setVoiceConversationEnabled(false)
+          }
+        })
       }
+      recorder.onerror = () => {
+        userInitiatedStopRef.current = false
+        voiceTurnPendingRef.current = false
+        listeningActiveRef.current = false
+        voiceConversationRef.current = false
+        setVoiceConversationEnabled(false)
+        setMicError('Could not record audio. Check microphone permissions and try again.')
+        setMicState('error')
+        try {
+          if (recorder.state === 'recording') recorder.stop()
+        } catch (error) {
+          console.warn('Could not stop failed voice recording', error)
+        }
+      }
+
+      mediaRecorderRef.current = recorder
+      startAnalyser(stream)
       startVADMonitor()
-      try {
-        recognition.start()
-      } catch (error) {
-        if ((error as { name?: string })?.name !== 'InvalidStateError') throw error
-      }
+      recorder.start()
       setIsRecording(true)
       setMicState('listening')
+      lastVoiceTimeRef.current = Date.now()
+      voiceTimingRef.current = {}
+      markTiming('micStart')
+      voiceTimingRef.current.sessionId = Date.now()
     } catch (err) {
       console.warn('startRecording failed', err)
-      setMicError((err as any)?.message || 'Microphone access denied')
+      setMicError(err instanceof Error ? err.message : 'Microphone access denied. Please check your browser permissions.')
       setMicState('error')
       setIsRecording(false)
+      listeningActiveRef.current = false
       voiceConversationRef.current = false
       setVoiceConversationEnabled(false)
       if (streamRef.current) { try { streamRef.current.getTracks().forEach((t) => t.stop()) } catch (_) {} streamRef.current = null }
       stopAnalyser()
     }
-  }, [ensureRecognition, input, isRecording])
+  }, [input, isRecording, transcribeAudio])
   startRecordingRef.current = startRecording
 
   const stopRecording = useCallback(() => {
-    if (!recognitionRef.current) return
+    const recorder = mediaRecorderRef.current
+    if (!recorder || recorder.state !== 'recording') return
     userInitiatedStopRef.current = true
+    voiceTurnPendingRef.current = voiceConversationRef.current
     listeningActiveRef.current = false
     try {
-      recognitionRef.current.stop()
-    } catch (e) {
-      console.warn('stopRecording failed', e)
+      recorder.stop()
+    } catch (error) {
+      console.warn('stopRecording failed', error)
+      setMicError('Could not finish the voice recording. Please try again.')
+      setMicState('error')
     }
   }, [])
 
@@ -1263,27 +1200,17 @@ export default function Page() {
       voiceConversationRef.current = false
       setVoiceConversationEnabled(false)
       listeningActiveRef.current = false
-      userInitiatedStopRef.current = true
+      userInitiatedStopRef.current = false
       voiceTurnPendingRef.current = false
-      if (voiceTurnTimerRef.current !== null) {
-        window.clearTimeout(voiceTurnTimerRef.current)
-        voiceTurnTimerRef.current = null
-      }
-      if (recognitionRef.current && isRecording) {
-        try { recognitionRef.current.stop() } catch (error) { console.warn('Could not stop voice conversation', error) }
-      }
+      if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop()
       speechUtteranceRef.current = null
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
       setSpeakingMessageId(null)
       setMicError(null)
+      setMicState('idle')
       return
     }
 
-    if (!ensureRecognition()) {
-      setMicError('Voice conversation requires a browser with speech recognition support.')
-      setMicState('error')
-      return
-    }
     if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
       setMicError('Voice conversation requires speech playback support in this browser.')
       setMicState('error')

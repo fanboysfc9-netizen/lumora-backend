@@ -6,9 +6,11 @@ import { mapClientMode } from '../services/chat-mode'
 import { resolveLearningContext } from '../services/learning-context.service'
 import multer from 'multer'
 import { normalizeUpload } from '../services/multimodal.service'
+import voiceTranscriptionService, { getAudioFileExtension } from '../services/voice-transcription.service'
 
 const router = Router()
 const upload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 15 * 1024 * 1024 } })
+const voiceUpload = multer({ storage: multer.memoryStorage(), limits: { files: 1, fileSize: 15 * 1024 * 1024 } })
 
 const timingEnabled = process.env.DEBUG_TIMING === 'true'
 function logTiming(stage: string, startedAt: number) {
@@ -107,6 +109,27 @@ router.post('/feedback', authenticateSupabaseRequest, async (req: Request, res: 
   } catch (error: any) {
     console.error('chat.feedback error', { name: error?.name || 'Error' })
     return res.status(500).json({ error: 'Your answer preference could not be saved right now.' })
+  }
+})
+
+router.post('/transcribe', createOptionalSupabaseAuthMiddleware(), (req, res, next) => {
+  voiceUpload.single('audio')(req, res, (error) => {
+    if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'That voice recording is too large to process.' })
+    if (error) return res.status(400).json({ error: 'That voice recording could not be uploaded.' })
+    next()
+  })
+}, async (req: Request, res: Response) => {
+  const audioFile = req.file
+  if (!audioFile || !audioFile.size) return res.status(400).json({ error: 'Please record a voice message first.' })
+  const extension = getAudioFileExtension(audioFile.mimetype)
+  if (!extension) return res.status(415).json({ error: 'This audio format is not supported.' })
+
+  try {
+    const transcript = await voiceTranscriptionService.transcribe(audioFile.buffer, extension, audioFile.mimetype)
+    return res.json({ ok: true, transcript })
+  } catch (error: any) {
+    console.error('chat.transcribe error', { name: error?.name || 'Error', status: error?.status || error?.statusCode })
+    return res.status(503).json({ error: 'Voice transcription is unavailable right now. Please try again.' })
   }
 })
 

@@ -33,6 +33,7 @@ API endpoints:
 - `POST /api/chat` — authenticated body: `{ message, conversationId? }` — sends message to Cognita
 - `POST /api/chat/alternative` — creates an on-demand simpler or more detailed version without saving a duplicate conversation turn
 - `POST /api/chat/feedback` — authenticated answer-style preference, used to gently tune the learner's preferred explanation depth
+- `POST /api/chat/transcribe` — multipart `audio`; transcribes microphone recordings with Groq Whisper without storing the audio
 - `POST /api/chat/multimodal` — multipart `attachment` plus optional `message`; supports images, PDF, TXT, and DOCX
 - `GET /api/chat/history?conversationId=...` — authenticated conversation history
 - `GET /api/articles/search?q=...` — search Wikipedia through Wikimedia's REST API
@@ -49,7 +50,7 @@ API endpoints:
 
 Account and entitlement authority is stored in Supabase. The TypeScript API uses the verified Supabase bearer context; Firebase/in-memory persistence remains temporary for chat data only.
 
-Spoken replies use the browser's built-in speech synthesis; no audio or speech-provider key is sent to the API. Read-aloud is user-controlled, and can be enabled for automatic voice replies in the chat composer. Answer comparisons are generated only when requested, avoiding extra model work on every response. Signed-in answer preferences update a small explanation-depth signal in the learner's adaptive profile; the answer text itself is not stored as preference feedback.
+Spoken replies use browser speech synthesis. Voice input records audio in the browser and sends it to the server-side Groq Whisper transcription endpoint using `GROQ_API_KEY`; recordings are processed in memory and are not persisted. Read-aloud is user-controlled, and can be enabled for automatic voice replies in the chat composer. Answer comparisons are generated only when requested, avoiding extra model work on every response. Signed-in answer preferences update a small explanation-depth signal in the learner's adaptive profile; the answer text itself is not stored as preference feedback.
 
 For response latency, model calls use bounded timeouts and do not retry automatically. Routine answers skip optional web enrichment; explicit current-information lookups use a short bounded wait. Normal chat output is capped below research/coding output to reduce generation time.
 
