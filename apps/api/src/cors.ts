@@ -9,7 +9,10 @@ export function parseAllowedOrigins(raw?: string): string[] {
 }
 
 export function getAllowedOrigins(): string[] {
-  const firebaseProject = process.env.FIREBASE_PROJECT || 'YOUR_PROJECT'
+  const firebaseProjects = [
+    process.env.FIREBASE_PROJECT,
+    process.env.FIREBASE_PROJECT_ID
+  ].filter((project): project is string => Boolean(project?.trim()) && project !== 'YOUR_PROJECT')
   const configuredOrigins = [
     ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
     ...parseAllowedOrigins(process.env.ALLOWED_ORIGINS)
@@ -17,8 +20,12 @@ export function getAllowedOrigins(): string[] {
 
   const defaults = [
     'https://lumoracognita.vercel.app',
-    `https://${firebaseProject}.web.app`,
-    `https://${firebaseProject}.firebaseapp.com`,
+    'https://lumora-cognita.web.app',
+    'https://lumora-cognita.firebaseapp.com',
+    ...firebaseProjects.flatMap((project) => [
+      `https://${project}.web.app`,
+      `https://${project}.firebaseapp.com`
+    ]),
     'http://localhost:3000',
     'http://localhost:4000',
     'http://127.0.0.1:3000',

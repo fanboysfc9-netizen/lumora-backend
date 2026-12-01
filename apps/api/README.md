@@ -14,7 +14,7 @@ Environment variables (.env):
 - `FIREBASE_CLIENT_EMAIL` — Firebase service account client email (optional)
 - `FIREBASE_PRIVATE_KEY` — Firebase service account private key (optional; newlines must be escaped as `\\n`)
 - `FRONTEND_URL` — production frontend origin for CORS, such as a Vercel deployment origin
-- `ALLOWED_ORIGINS` — optional comma-separated list of additional trusted origins for CORS
+- `ALLOWED_ORIGINS` — optional comma-separated list of additional trusted origins for CORS; the production Firebase Hosting domains are allowed by default
 - `SUPABASE_URL` — server-side Supabase project URL
 - `SUPABASE_ANON_KEY` — server-side Supabase anon/publishable key used with the verified bearer token
 - `SERP_API_KEY` — optional SerpAPI key used first by the Article section to find Wikipedia pages (`SERPAPI_KEY` is also accepted); the Wikipedia API is used if SerpAPI is unavailable or has no usable Wikipedia links
