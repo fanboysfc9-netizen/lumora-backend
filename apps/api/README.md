@@ -4,8 +4,12 @@ Run the backend API for Lumora Cognita.
 
 Environment variables (.env):
 
-- `GROQ_API_KEY` — Groq API key used by the existing AI provider integration
-- `GEMINI_API_KEY` — Google Gemini key (used only by legacy/other integrations, not this Articles feature)
+- `GROQ_API_KEY` — server-side Groq key for Nira, Elara, and Solara's fallback
+- `GEMINI_API_KEY` — server-side Google Gemini key for Solara's primary model
+- `LUMORA_SOLARA_MODEL` — Gemini model ID (default: `gemini-3.6-flash`)
+- `LUMORA_ELARA_MODEL` — Groq model ID (default: `openai/gpt-oss-120b`)
+- `LUMORA_NIRA_MODEL` — Groq model ID (default: `qwen/qwen3.8-27b`)
+- `LUMORA_FALLBACK_MODEL` — Groq fallback model ID (default: `openai/gpt-oss-20b`)
 - `FIREBASE_PROJECT_ID` — Firebase project id (optional if using default credentials)
 - `FIREBASE_CLIENT_EMAIL` — Firebase service account client email (optional)
 - `FIREBASE_PRIVATE_KEY` — Firebase service account private key (optional; newlines must be escaped as `\\n`)
@@ -27,6 +31,8 @@ npm run dev
 API endpoints:
 
 - `POST /api/chat` — authenticated body: `{ message, conversationId? }` — sends message to Cognita
+- `POST /api/chat/alternative` — creates an on-demand simpler or more detailed version without saving a duplicate conversation turn
+- `POST /api/chat/feedback` — authenticated answer-style preference, used to gently tune the learner's preferred explanation depth
 - `POST /api/chat/multimodal` — multipart `attachment` plus optional `message`; supports images, PDF, TXT, and DOCX
 - `GET /api/chat/history?conversationId=...` — authenticated conversation history
 - `GET /api/articles/search?q=...` — search Wikipedia through Wikimedia's REST API
@@ -43,4 +49,14 @@ API endpoints:
 
 Account and entitlement authority is stored in Supabase. The TypeScript API uses the verified Supabase bearer context; Firebase/in-memory persistence remains temporary for chat data only.
 
+Spoken replies use the browser's built-in speech synthesis; no audio or speech-provider key is sent to the API. Read-aloud is user-controlled, and can be enabled for automatic voice replies in the chat composer. Answer comparisons are generated only when requested, avoiding extra model work on every response. Signed-in answer preferences update a small explanation-depth signal in the learner's adaptive profile; the answer text itself is not stored as preference feedback.
+
+For response latency, model calls use bounded timeouts and do not retry automatically. Routine answers skip optional web enrichment; explicit current-information lookups use a short bounded wait. Normal chat output is capped below research/coding output to reduce generation time.
+
 Article search and retrieval use the public English Wikipedia REST API. Article text is converted to plain text before it reaches the browser; it is never rendered as retrieved HTML. AI summaries and article Q&A use the existing Groq integration and require an authenticated Supabase session. Saved articles and reading history require the `20261127000000_create_article_library.sql` migration to be applied. Wikipedia content is attributed and marked as reformatted/AI-transformed in the reader; image-specific license information links to its Wikimedia Commons file page.
+
+## Cognita model routing
+
+The API resolves assistant identity, provider, and model centrally. Solara uses Gemini; on a timeout, rate limit, temporary outage, or unavailable Gemini credentials, it makes one Groq fallback attempt using the same system prompt and conversation context. Invalid requests and safety refusals do not trigger fallback. Elara and Nira use their configured Groq models. Provider logs record only provider/model, outcome, latency, fallback use, and error category; prompts and credentials are not logged or returned to the browser.
+
+Set `GEMINI_API_KEY` and `GROQ_API_KEY` as Render secrets. Keep all `LUMORA_*_MODEL` values server-side. The requested `gemini-3.5-flash` identifier is deprecated by Google; the default is the documented successor `gemini-3.6-flash`. Confirm configured model IDs are enabled for the relevant provider account before deployment.

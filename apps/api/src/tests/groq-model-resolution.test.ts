@@ -1,6 +1,6 @@
 import test from 'node:test'
-import assert from 'node:assert/strict'
-import { modelForMode, resolveLumoraModel, SUPPORTED_GROQ_MODEL_IDS } from '../services/model-resolver'
+import * as assert from 'assert'
+import { modelForMode, resolveLumoraModel } from '../services/model-resolver'
 
 function withEnvironment(values: Record<string, string | undefined>, run: () => void) {
   const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]))
@@ -18,57 +18,50 @@ function withEnvironment(values: Record<string, string | undefined>, run: () => 
   }
 }
 
-test('Nira resolves to the configured lightweight Groq model', () => {
-  const resolution = resolveLumoraModel('nira')
-  assert.equal(resolution.identity, 'nira')
-  assert.equal(resolution.model, 'openai/gpt-oss-20b')
-  assert.equal(resolution.fallbackUsed, false)
+test('default assistant model assignments use their configured providers', () => {
+  withEnvironment({
+    LUMORA_SOLARA_MODEL: undefined,
+    LUMORA_ELARA_MODEL: undefined,
+    LUMORA_NIRA_MODEL: undefined,
+    LUMORA_FALLBACK_MODEL: undefined
+  }, () => {
+    assert.deepEqual(resolveLumoraModel('solara'), {
+      identity: 'solara',
+      provider: 'gemini',
+      model: 'gemini-3.6-flash',
+      fallback: { provider: 'groq', model: 'openai/gpt-oss-20b' }
+    })
+    assert.equal(resolveLumoraModel('elara').model, 'openai/gpt-oss-120b')
+    assert.equal(resolveLumoraModel('elara').provider, 'groq')
+    assert.equal(resolveLumoraModel('nira').model, 'qwen/qwen3.8-27b')
+    assert.equal(resolveLumoraModel('nira').provider, 'groq')
+  })
 })
 
-test('Elara resolves to the stronger tutoring Groq model', () => {
-  const resolution = resolveLumoraModel('elara')
-  assert.equal(resolution.identity, 'elara')
-  assert.equal(resolution.model, 'qwen/qwen3.6-27b')
-  assert.equal(resolution.fallbackUsed, false)
-})
-
-test('Solara resolves to the strongest configured Groq model', () => {
-  const resolution = resolveLumoraModel('solara')
-  assert.equal(resolution.identity, 'solara')
-  assert.equal(resolution.model, 'openai/gpt-oss-120b')
-  assert.equal(resolution.fallbackUsed, false)
-})
-
-test('mode selection maps through Lumora identities', () => {
+test('mode selection maps legacy modes and identities through the resolver', () => {
   assert.equal(modelForMode('standard'), 'nira')
   assert.equal(modelForMode('research'), 'elara')
+  assert.equal(modelForMode('coding'), 'elara')
   assert.equal(modelForMode('creative'), 'solara')
   assert.equal(modelForMode('nira'), 'nira')
   assert.equal(modelForMode('elara'), 'elara')
   assert.equal(modelForMode('solara'), 'solara')
 })
 
-test('invalid configured models resolve to the lightweight fallback', () => {
-  withEnvironment({ LUMORA_ELARA_MODEL: 'not-a-groq-model', LUMORA_FALLBACK_MODEL: undefined }, () => {
-    const resolution = resolveLumoraModel('elara')
-    assert.equal(resolution.model, 'openai/gpt-oss-20b')
-    assert.equal(resolution.fallbackModel, 'openai/gpt-oss-20b')
-    assert.equal(resolution.fallbackUsed, true)
+test('model IDs remain configurable without silently substituting invalid values', () => {
+  withEnvironment({
+    LUMORA_SOLARA_MODEL: 'custom-gemini-model',
+    LUMORA_ELARA_MODEL: 'custom-groq-model',
+    LUMORA_NIRA_MODEL: 'another-groq-model',
+    LUMORA_FALLBACK_MODEL: 'configured-fallback'
+  }, () => {
+    assert.equal(resolveLumoraModel('solara').model, 'custom-gemini-model')
+    assert.equal(resolveLumoraModel('solara').fallback?.model, 'configured-fallback')
+    assert.equal(resolveLumoraModel('elara').model, 'custom-groq-model')
+    assert.equal(resolveLumoraModel('nira').model, 'another-groq-model')
   })
 })
 
-test('invalid fallback configuration fails safe to the default lightweight model', () => {
-  withEnvironment({ LUMORA_FALLBACK_MODEL: 'not-a-groq-model' }, () => {
-    assert.equal(resolveLumoraModel('solara').fallbackModel, 'openai/gpt-oss-20b')
-  })
-})
-
-test('unknown Lumora model identifiers are rejected safely', () => {
+test('unknown assistant identifiers are rejected', () => {
   assert.throws(() => resolveLumoraModel('unknown'), /Unsupported Lumora model/)
-})
-
-test('resolved provider IDs come from the centralized supported catalogue', () => {
-  for (const identity of ['nira', 'elara', 'solara'] as const) {
-    assert.ok(SUPPORTED_GROQ_MODEL_IDS.includes(resolveLumoraModel(identity).model as typeof SUPPORTED_GROQ_MODEL_IDS[number]))
-  }
 })

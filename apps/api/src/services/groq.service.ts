@@ -1,19 +1,57 @@
 /*
-  Groq service — centralized AI layer for Lumora Cognita.
-  Responsibilities:
-  - Cache available models at startup
-  - Resolve preferred models per mode and fall back safely
-  - Provide `askGroq` (central entrypoint) which builds prompts, injects memory,
-    and updates memory after responses
-  - Implement safe retry/fallback behaviour so the API never crashes on model issues
+  Cognita provider gateway: resolves assistant models, preserves prompt and
+  conversation context, and performs a single eligible provider fallback.
 */
 
 import { Mode } from 'core/cognita/systemPrompt'
 import { LUMORA_SYSTEM_PROMPT } from '../prompts/lumora.system.prompt'
 import memoryService from 'core/memory/memory.service'
-import { modelForMode, resolveLumoraModel } from './model-resolver'
+import { GoogleGenAI } from '@google/genai'
+import { LumoraModel, ModelProvider, modelForMode, resolveLumoraModel } from './model-resolver'
+import { ProviderErrorCategory, ProviderRequestEvent, recordProviderRequest } from './provider-monitor'
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> }
+type GeminiTextResponse = {
+  text?: string
+  candidates?: Array<{ finishReason?: string }>
+  promptFeedback?: { blockReason?: string }
+}
+type GeminiClient = {
+  models: {
+    generateContent(options: {
+      model: string
+      contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+      config: { systemInstruction: string; temperature: number; maxOutputTokens: number }
+    }): Promise<GeminiTextResponse>
+  }
+}
+type ProviderDependencies = {
+  groqApiKey?: string
+  geminiApiKey?: string
+  groqClient?: any
+  geminiClient?: GeminiClient
+  recordRequest?: (event: ProviderRequestEvent) => void
+}
+type ProviderAttemptResult =
+  | { success: true; text: string; providerUsed: ModelProvider; modelUsed: string; fallbackUsed: boolean }
+  | { success: false; errorCategory: ProviderErrorCategory }
+type ChatCompletionResult = {
+  success: boolean
+  text?: string
+  identity?: LumoraModel
+  providerUsed?: ModelProvider
+  modelUsed?: string
+  fallbackUsed?: boolean
+  diagnostic?: {
+    identity: LumoraModel
+    provider: ModelProvider
+    modelTried: string
+    classification: ProviderErrorCategory
+    primaryProvider?: ModelProvider
+    primaryModel?: string
+    primaryClassification?: ProviderErrorCategory
+  }
+}
 
 // Load SDK (CommonJS require; SDK may be absent in dev env)
 let Groq: any
@@ -27,93 +65,29 @@ export function getModel(mode: string): string {
   return resolveLumoraModel(modelForMode(mode)).model
 }
 
-type ErrorClassification = 'auth' | 'model' | 'quota' | 'network' | 'unknown'
-
-class GroqService {
+export class GroqService {
   apiKey: string
   client: any
-  // cached model list
-  availableModels: string[] = []
-  private modelFetchPromise?: Promise<void>
+  private geminiApiKey: string
+  private geminiClient: GeminiClient | null
+  private recordRequest: (event: ProviderRequestEvent) => void
 
   // lightweight in-memory per-user memory (last 20 messages)
   private userMemories: Map<string, { role: 'user' | 'assistant'; content: string; timestamp: number }[]> = new Map()
 
-  constructor(apiKey?: string) {
-    this.apiKey = apiKey || process.env.GROQ_API_KEY || ''
-
-    if (!this.apiKey) {
-      throw new Error('GROQ_API_KEY is not set. Set GROQ_API_KEY in the environment.')
-    }
-
-    if (!Groq) {
-      throw new Error('groq-sdk is not installed. Run `npm install groq-sdk` in apps/api')
-    }
-
-    try {
-      this.client = new Groq({ apiKey: this.apiKey })
-    } catch (err: any) {
-      throw new Error(`Failed to construct Groq client: ${err?.message || String(err)}`)
-    }
-
-    // Start model list fetch in background and cache it
-    this.modelFetchPromise = this.client.models
-      .list()
-      .then((res: any) => {
-        this.availableModels = (res?.data || []).map((m: any) => m.id)
-      })
-      .catch((e: any) => {
-        console.error('[GroqService] model list fetch failed (non-fatal):', e?.message || String(e))
-        this.availableModels = []
-      })
-  }
-
-  private async ensureModelsLoaded() {
-    if (this.modelFetchPromise) {
-      try {
-        await this.modelFetchPromise
-      } catch (e) {
-        // ignore - will handle gracefully later
-      }
-    }
-
-    // if still empty, try once more
-    if (!this.availableModels || this.availableModels.length === 0) {
-      try {
-        const res = await this.client.models.list()
-        this.availableModels = (res?.data || []).map((m: any) => m.id)
-      } catch (e) {
-        // swallow - we will fallback at runtime
-      }
-    }
-  }
-
-  private resolveModel(preferred: string, fallback: string) {
-    if (!this.availableModels || this.availableModels.length === 0) return preferred
-    if (this.availableModels.includes(preferred)) return preferred
-    return fallback
-  }
-
-  private classifyError(errMsg: string): ErrorClassification {
-    const m = (errMsg || '').toLowerCase()
-    if (/401|unauthorized|invalid api key|missing api key|api key/i.test(m)) return 'auth'
-    if (/404|not found|model.*not.*found|decommissioned|deprecated/i.test(m)) return 'model'
-    if (/quota|limit|rate limit|billing/i.test(m)) return 'quota'
-    if (/network|timeout|connection|enotfound|econnrefused/i.test(m)) return 'network'
-    return 'unknown'
-  }
-
-  private debugStepsForClassification(cls: ErrorClassification, modelName?: string) {
-    const base = [
-      'Verify environment variables: ensure GROQ_API_KEY is set and valid.',
-      'Confirm the application is using the intended API key (do not log the key).',
-      `Verify the model name${modelName ? ` '${modelName}'` : ''} is correct and available to your account.`,
-      'Run a minimal request (list models or a tiny completion) to reproduce the error.',
-      'Inspect account quota, billing, and access permissions.'
-    ]
-    if (cls === 'auth') base.unshift('AUTH ISSUE: API key may be invalid or revoked.')
-    if (cls === 'model') base.unshift('MODEL ISSUE: Requested model may be unavailable or decommissioned.')
-    return base
+  constructor(dependencies: ProviderDependencies = {}) {
+    this.apiKey = dependencies.groqApiKey ?? process.env.GROQ_API_KEY ?? ''
+    this.geminiApiKey = dependencies.geminiApiKey ?? process.env.GEMINI_API_KEY ?? ''
+    this.recordRequest = dependencies.recordRequest || recordProviderRequest
+    this.client = dependencies.groqClient || (this.apiKey && Groq
+      ? new Groq({ apiKey: this.apiKey, timeout: 20_000, maxRetries: 0 })
+      : null)
+    this.geminiClient = dependencies.geminiClient || (this.geminiApiKey
+      ? new GoogleGenAI({
+          apiKey: this.geminiApiKey,
+          httpOptions: { timeout: 20_000, retryOptions: { attempts: 1 } }
+        })
+      : null)
   }
 
   private addToUserMemory(userId: string, role: 'user' | 'assistant', content: string) {
@@ -131,22 +105,126 @@ class GroqService {
     return mem.slice(-20).map((m) => ({ role: m.role, content: m.content }))
   }
 
-  // Low-level chat call with safe fallback (does not update conversational memory)
-  async createChatCompletion(messages: ChatMessage[], options?: { lumoraModel?: string; mode?: string; cortexContext?: string }) {
-    await this.ensureModelsLoaded()
+  private classifyProviderError(error: unknown): ProviderErrorCategory {
+    const err = error as { status?: number; statusCode?: number; code?: string; name?: string; message?: string }
+    const status = Number(err?.status || err?.statusCode)
+    const message = String(err?.message || '').toLowerCase()
+    const code = String(err?.code || '').toLowerCase()
+    if (status === 429 || /rate.?limit|quota/.test(message)) return 'rate_limit'
+    if (status === 408 || status === 504 || /timeout|timed out|aborterror/.test(`${err?.name} ${message} ${code}`)) return 'timeout'
+    if (status === 401 || status === 403 || /unauthorized|invalid api key|authentication/.test(message)) return 'auth'
+    if (status === 400 || /invalid argument|malformed|unsupported request/.test(message)) return 'invalid_request'
+    if (status >= 500 || /service unavailable|temporarily unavailable|overloaded/.test(message)) return 'provider_unavailable'
+    if (/network|connection|econn|enotfound|fetch failed/.test(`${message} ${code}`)) return 'network'
+    return 'unknown'
+  }
 
+  private fallbackAllowed(category: ProviderErrorCategory) {
+    return category !== 'invalid_request' && category !== 'safety_refusal' && category !== 'unknown'
+  }
+
+  private record(event: ProviderRequestEvent) {
+    this.recordRequest(event)
+  }
+
+  private async callGemini(
+    resolution: ReturnType<typeof resolveLumoraModel>,
+    messages: ChatMessage[],
+    mode: string
+  ): Promise<ProviderAttemptResult> {
+    const startedAt = Date.now()
+    if (!this.geminiApiKey || !this.geminiClient) {
+      const errorCategory: ProviderErrorCategory = 'missing_credentials'
+      this.record({ provider: 'gemini', model: resolution.model, outcome: 'failure', latencyMs: 0, fallback: false, errorCategory })
+      return { success: false as const, errorCategory }
+    }
+
+    const systemInstruction = messages
+      .filter((message) => message.role === 'system' && typeof message.content === 'string')
+      .map((message) => message.content as string)
+      .join('\n\n')
+    const contents = messages
+      .filter((message) => message.role !== 'system')
+      .map((message) => ({
+        role: message.role === 'assistant' ? 'model' as const : 'user' as const,
+        parts: [{ text: typeof message.content === 'string' ? message.content : message.content.map((part) => part.text || '').join('\n') }]
+      }))
+
+    try {
+      const response = await this.geminiClient.models.generateContent({
+        model: resolution.model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: mode === 'research' || mode === 'coding' ? 0.2 : 0.7,
+          maxOutputTokens: mode === 'research' || mode === 'coding' ? 1600 : 900
+        }
+      })
+      const finishReason = response.candidates?.[0]?.finishReason || ''
+      const blockReason = response.promptFeedback?.blockReason || ''
+      if (/SAFETY|PROHIBITED|BLOCKLIST|SPII|IMAGE_SAFETY/i.test(`${finishReason} ${blockReason}`)) {
+        this.record({ provider: 'gemini', model: resolution.model, outcome: 'failure', latencyMs: Date.now() - startedAt, fallback: false, errorCategory: 'safety_refusal' })
+        return { success: false as const, errorCategory: 'safety_refusal' as const }
+      }
+
+      const text = response.text?.trim() || ''
+      if (!text) {
+        this.record({ provider: 'gemini', model: resolution.model, outcome: 'failure', latencyMs: Date.now() - startedAt, fallback: false, errorCategory: 'empty_response' })
+        return { success: false as const, errorCategory: 'empty_response' as const }
+      }
+      this.record({ provider: 'gemini', model: resolution.model, outcome: 'success', latencyMs: Date.now() - startedAt, fallback: false })
+      return { success: true as const, text, providerUsed: 'gemini' as const, modelUsed: resolution.model, fallbackUsed: false }
+    } catch (error) {
+      const errorCategory = this.classifyProviderError(error)
+      this.record({ provider: 'gemini', model: resolution.model, outcome: 'failure', latencyMs: Date.now() - startedAt, fallback: false, errorCategory })
+      return { success: false as const, errorCategory }
+    }
+  }
+
+  private async callGroq(model: string, messages: ChatMessage[], mode: string, fallback: boolean): Promise<ProviderAttemptResult> {
+    const startedAt = Date.now()
+    if (!this.apiKey || !this.client) {
+      const errorCategory: ProviderErrorCategory = 'missing_credentials'
+      this.record({ provider: 'groq', model, outcome: 'failure', latencyMs: 0, fallback, errorCategory })
+      return { success: false as const, errorCategory }
+    }
+    try {
+      const result = await this.client.chat.completions.create({
+        model,
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: message.content
+        })),
+        temperature: mode === 'research' || mode === 'coding' ? 0.2 : 0.7,
+        max_tokens: mode === 'research' || mode === 'coding' ? 1600 : 900
+      })
+      const text = result.choices?.[0]?.message?.content?.trim() || result.choices?.[0]?.text?.trim() || ''
+      if (!text) {
+        this.record({ provider: 'groq', model, outcome: 'failure', latencyMs: Date.now() - startedAt, fallback, errorCategory: 'empty_response' })
+        return { success: false as const, errorCategory: 'empty_response' as const }
+      }
+      this.record({ provider: 'groq', model, outcome: 'success', latencyMs: Date.now() - startedAt, fallback })
+      return { success: true as const, text, providerUsed: 'groq' as const, modelUsed: model, fallbackUsed: fallback }
+    } catch (error) {
+      const errorCategory = this.classifyProviderError(error)
+      this.record({ provider: 'groq', model, outcome: 'failure', latencyMs: Date.now() - startedAt, fallback, errorCategory })
+      return { success: false as const, errorCategory }
+    }
+  }
+
+  // Low-level chat call with one provider fallback (does not update conversational memory).
+  async createChatCompletion(messages: ChatMessage[], options?: { lumoraModel?: string; mode?: string; cortexContext?: string }): Promise<ChatCompletionResult> {
     const mode = (options?.mode || 'standard') as string
     const requestedIdentity = options?.lumoraModel || modelForMode(mode)
     const resolution = resolveLumoraModel(requestedIdentity)
-    const primary = this.resolveModel(resolution.model, resolution.fallbackModel)
 
     // Ensure the centralized Lumora system prompt is present as the first system message
-    const hasLumoraSystem = Array.isArray(messages) && messages.some((m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes('You are the core reasoning engine of Lumora.'))
-
-    const finalMessages: ChatMessage[] = []
-    if (!hasLumoraSystem) {
-      finalMessages.push({ role: 'system', content: LUMORA_SYSTEM_PROMPT })
-    }
+    const lumoraSystemMessage = Array.isArray(messages)
+      ? messages.find((m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes('You are the core reasoning engine of Lumora.'))
+      : undefined
+    const finalMessages: ChatMessage[] = [
+      lumoraSystemMessage || { role: 'system', content: LUMORA_SYSTEM_PROMPT }
+    ]
 
     // If caller provided a cortex/SerpAPI context via options, inject it as a system message (sanitized/limited)
     if (options?.cortexContext && typeof options.cortexContext === 'string' && options.cortexContext.trim()) {
@@ -159,96 +237,48 @@ class GroqService {
     // Append original messages, but avoid duplicating a Lumora system prompt if it already exists
     for (const m of messages) {
       if (m.role === 'system' && typeof m.content === 'string' && m.content.includes('You are the core reasoning engine of Lumora.')) {
-        if (!hasLumoraSystem) {
-          // move existing Lumora prompt to the front if somehow present but not detected earlier
-          finalMessages.unshift(m)
-          continue
-        }
-        // skip duplicate
         continue
       }
       finalMessages.push(m)
     }
 
-    const groqMessages = finalMessages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user', content: m.content }))
+    const result = resolution.provider === 'gemini'
+      ? await this.callGemini(resolution, finalMessages, mode)
+      : await this.callGroq(resolution.model, finalMessages, mode, false)
 
-    const isResearch = mode === 'research'
-    const generationConfig: any = {
-      model: primary,
-      messages: groqMessages,
-      temperature: isResearch ? 0.2 : 0.7,
-      max_tokens: isResearch ? 2000 : 1200
+    if (result.success) {
+      return { ...result, identity: resolution.identity }
     }
 
-    const diagnosticContext = {
-      provider: 'groq',
-      requestedModel: resolution.identity,
-      resolvedModel: primary,
-      availableModels: this.availableModels.slice(0, 12),
-      mode,
-      env: {
-        hasGroqKey: Boolean(this.apiKey),
-        groqKeyLength: this.apiKey?.length || 0,
-        nodeEnv: process.env.NODE_ENV || 'development'
-      }
-    }
-
-    // Attempt primary model
-    try {
-      const chatCompletion = await this.client.chat.completions.create(generationConfig)
-      const text = chatCompletion.choices?.[0]?.message?.content || chatCompletion.choices?.[0]?.text || ''
-      return { success: true, raw: chatCompletion, text, modelUsed: primary }
-    } catch (err: any) {
-      const message = err?.message || String(err)
-      console.error('[GroqService] primary model call failed (non-fatal):', message)
-
-      const cls = this.classifyError(message)
-      const steps = this.debugStepsForClassification(cls, primary)
-      const diagnostic = {
-        classification: cls,
-        message,
-        modelTried: primary,
-        suggestedSteps: steps,
-        provider: 'groq',
-        context: diagnosticContext
-      }
-
-      // Build ordered fallback candidate list (preferred fallback first, then other available models)
-      const tried: any[] = []
-      const fallbacksTried: any[] = []
-
-      const orderedCandidates = resolution.fallbackModel === primary ? [] : [resolution.fallbackModel]
-
-      for (const cand of orderedCandidates) {
-        try {
-          const fallbackConfig: any = { ...generationConfig, model: cand }
-          const chatCompletion = await this.client.chat.completions.create(fallbackConfig)
-          const text = chatCompletion.choices?.[0]?.message?.content || chatCompletion.choices?.[0]?.text || ''
-          return { success: true, raw: chatCompletion, text, modelUsed: cand, fallbackUsed: true, diagnostic }
-        } catch (err2: any) {
-          const message2 = err2?.message || String(err2)
-          console.error('[GroqService] fallback model call failed for', cand, message2)
-          const cls2 = this.classifyError(message2)
-          const steps2 = this.debugStepsForClassification(cls2, cand)
-          const diagnostic2 = {
-            classification: cls2,
-            message: message2,
-            modelTried: cand,
-            suggestedSteps: steps2,
-            provider: 'groq',
-            context: { ...diagnosticContext, resolvedModel: cand }
-          }
-          fallbacksTried.push(diagnostic2)
+    if (resolution.fallback && this.fallbackAllowed(result.errorCategory)) {
+      const fallbackResult = await this.callGroq(resolution.fallback.model, finalMessages, mode, true)
+      if (fallbackResult.success) return { ...fallbackResult, identity: resolution.identity }
+      return {
+        success: false,
+        diagnostic: {
+          identity: resolution.identity,
+          provider: resolution.fallback.provider,
+          modelTried: resolution.fallback.model,
+          classification: fallbackResult.errorCategory,
+          primaryProvider: resolution.provider,
+          primaryModel: resolution.model,
+          primaryClassification: result.errorCategory
         }
       }
+    }
 
-      // All fallbacks exhausted
-      return { success: false, diagnostic: { primary: diagnostic, fallbacks: fallbacksTried }, availableModels: this.availableModels }
+    return {
+      success: false,
+      diagnostic: {
+        identity: resolution.identity,
+        provider: resolution.provider,
+        modelTried: resolution.model,
+        classification: result.errorCategory
+      }
     }
   }
 
   async createVisionCompletion(imageDataUrl: string, question: string, options?: { mode?: string }) {
-    await this.ensureModelsLoaded()
     const model = process.env.LUMORA_VISION_MODEL?.trim() || 'qwen/qwen3.6-27b'
     try {
       const result = await this.client.chat.completions.create({

@@ -15,7 +15,7 @@ import { getOrCreateProfile } from 'core/cortex-adapt/learningProfile'
 import { estimateCognitiveState } from 'core/cortex-adapt/cognitiveEngine'
 import { decideAdaptation } from 'core/cortex-adapt/adaptationEngine'
 import { toSystemInstruction } from 'core/cortex-adapt/promptAdapter'
-import { processInteractionOutcome } from 'core/cortex-adapt/feedbackLoop'
+import { processInteractionOutcome, recordAnswerPreference } from 'core/cortex-adapt/feedbackLoop'
 import { analyzeConversation } from 'core/cortex-adapt/behaviorAnalyzer'
 import { predictBeforeResponse, adjustDecisionWithPrediction } from 'core/cortex-adapt/predictiveEngine'
 import globalEngine from 'core/cortex-adapt/globalEngine'
@@ -74,8 +74,16 @@ class CognitaService {
 
   // AI logic centralized in groq.service (askGroq handles prompts & memory)
 
-  async handleMessage(options: { userId?: string; message: string; conversationId?: string; mode?: string; learningContext?: LearningContext | null; conversationHistory?: Array<{ role: string; text: string }> }) {
-    const { userId, message, conversationId, mode: providedMode, learningContext, conversationHistory = [] } = options
+  async handleMessage(options: {
+    userId?: string
+    message: string
+    conversationId?: string
+    mode?: string
+    learningContext?: LearningContext | null
+    conversationHistory?: Array<{ role: string; text: string }>
+    responseStyle?: 'simpler' | 'more_detail'
+  }) {
+    const { userId, message, conversationId, mode: providedMode, learningContext, conversationHistory = [], responseStyle } = options
 
     // Map frontend mode to internal Mode
     const mapMode = (m?: string): Mode => {
@@ -99,7 +107,7 @@ class CognitaService {
     }
     const lowIntentConversational = isLowIntentConversational(message)
 
-    // Delegate AI request and memory handling to groq.service
+    // Delegate provider routing while retaining Cognita's prompt and conversation handling.
     // --- Lumora Core pre-processing ---
     const coreInput: LumoraCoreInput = { question: message, userLevel: 'average', maxLines: undefined, strictness: 'moderate' }
     const corePrompt = lumoraCore.buildPrompt(coreInput)
@@ -118,7 +126,7 @@ class CognitaService {
       let gstats: any = null
     let observedBehavior: any = null
     let adaptiveDecision: NaleDecision | null = null
-    if (userId) try {
+    if (userId && !responseStyle) try {
       const PROFILE_READ_TIMEOUT_MS = 60
       const pPromise = getOrCreateProfile(userId!)
       // race profile read against timeout to avoid slowing responses
@@ -168,14 +176,10 @@ class CognitaService {
             const kdec = await knowledgeRouter.routeQuery(message)
             let serpUsed = false
             if (kdec) {
-              // Attempt when decision is MUST-use, or optionally attempt when in optional range
-              const score = (kdec.webConfidenceScore ?? kdec.webScore ?? 0)
-              const inOptionalRange = score >= 0.4 && score <= 0.75
-              const shouldTry = kdec.useSerpAPI || inOptionalRange
-
-              if (shouldTry) {
+              // Keep optional web enrichment out of the critical path for normal answers.
+              if (kdec.useSerpAPI) {
                 try {
-                  const SERP_TIMEOUT_MS = 3500
+                  const SERP_TIMEOUT_MS = 1500
                   // race against timeout so SerpAPI won't delay Groq beyond threshold
                   const s: any = await Promise.race([
                     knowledgeRouter.fetchAndSummarize(message),
@@ -228,7 +232,7 @@ class CognitaService {
       approxDecision.challengeLevel = Math.max(approxDecision.challengeLevel || 0, 0.55)
     }
 
-    // Build messages for Groq: system gets the processed core prompt, user gets the user's message
+    // Build provider-neutral messages from the processed system prompt and current conversation.
     const recentMemory = conversationHistory.slice(-10).map((item) => `${item.role === 'assistant' ? 'Tutor' : 'Learner'}: ${String(item.text || '').slice(0, 1200)}`).join('\n')
     if (recentMemory) corePrompt.prompt = `${corePrompt.prompt}\n\nRecent conversation memory (use only when relevant; do not mention this block):\n${recentMemory}`
     const messages = [
@@ -237,6 +241,13 @@ class CognitaService {
     ]
     if (adaptiveDecision) {
       corePrompt.prompt = `${corePrompt.prompt}\n\n${adaptivePromptInstruction(adaptiveDecision)}`
+      messages[0].content = corePrompt.prompt
+    }
+    if (responseStyle) {
+      const styleInstruction = responseStyle === 'simpler'
+        ? 'Give a new, simpler version of the answer using plain language and shorter sentences. Keep the essential facts accurate.'
+        : 'Give a new version with more depth, useful context, and one concrete example. Keep the essential facts accurate.'
+      corePrompt.prompt = `${corePrompt.prompt}\n\n${styleInstruction} Do not refer to another answer or say this is an alternative.`
       messages[0].content = corePrompt.prompt
     }
     const definitionStyleHomework = isDefinitionStyleHomework(message)
@@ -248,21 +259,14 @@ class CognitaService {
       const diag: any = aiResult.diagnostic || {}
       const primaryDiag = diag.primary || diag
       const classification = primaryDiag?.classification || 'unknown'
-      const suggestedSteps = (primaryDiag?.suggestedSteps || diag.suggestedSteps || []).slice(0, 5)
-      const debugSummary = {
-        provider: primaryDiag?.provider || 'groq',
-        classification,
-        modelTried: primaryDiag?.modelTried || primaryDiag?.context?.resolvedModel || null,
-        requestedModel: primaryDiag?.context?.requestedModel || null,
-        availableModels: primaryDiag?.context?.availableModels || [],
-        envHasGroqKey: Boolean(primaryDiag?.context?.env?.hasGroqKey),
-        message: primaryDiag?.message || 'No provider response returned.'
-      }
-      console.error('[CognitaService] provider failure', { classification })
+      console.error('[CognitaService] provider failure', {
+        provider: primaryDiag?.provider || 'unknown',
+        classification
+      })
 
-      const msg = `Lumora could not generate a response because the AI provider failed. ${classification ? `Classification: ${classification}. ` : ''}${suggestedSteps.length ? `Next step: ${suggestedSteps[0]}` : 'Please try again in a moment.'}`
+      const msg = 'Lumora could not generate a response right now. Please try again in a moment.'
       const formatted = formatResponse(msg, mode)
-      return { mode, text: '', formatted }
+      return { mode, text: msg, formatted }
     }
 
     // Keep provider instructions private if a model echoes its system message.
@@ -302,9 +306,7 @@ class CognitaService {
           finalText = definitionStyleHomework
             ? cleanDefinitionHomeworkAnswer(regenResult.text || '')
             : lumoraCore.formatResponseAsText(post)
-          // replace aiResult raw/text for downstream logging and persistence
-          aiResult.raw = regenResult.raw
-          aiResult.text = regenResult.text
+          aiResult = regenResult
         } else {
           console.warn('[CognitaService] regeneration failed; keeping original response')
         }
@@ -316,7 +318,7 @@ class CognitaService {
     const formatted = formatResponse(finalText || '', mode)
 
     // Fire-and-forget: run the Cortex feedback loop asynchronously so it never blocks the response
-    if (userId) {
+    if (userId && !responseStyle) {
       ;(async () => {
         try {
           await processInteractionOutcome(userId, conversationId, {
@@ -333,7 +335,23 @@ class CognitaService {
       })()
     }
 
-    return { mode, text: finalText, formatted }
+    return {
+      mode,
+      text: finalText,
+      formatted,
+      assistant: aiResult.identity,
+      provider: aiResult.providerUsed,
+      model: aiResult.modelUsed,
+      fallbackUsed: aiResult.fallbackUsed === true
+    }
+  }
+
+  async recordAnswerPreference(options: {
+    userId: string
+    selected: 'original' | 'alternative'
+    alternativeStyle: 'simpler' | 'more_detail'
+  }) {
+    return recordAnswerPreference(options)
   }
 
   async handleMultimodalMessage(options: { userId?: string; message?: string; conversationId?: string; mode?: string; learningContext?: LearningContext | null; attachment: NormalizedMultimodalInput }) {

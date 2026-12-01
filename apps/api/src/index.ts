@@ -16,9 +16,9 @@ import practiceRouter from './routes/practice.route'
 import wikipediaRouter from './routes/wikipedia.route'
 import articlesRouter from './routes/articles.route'
 
-// Fail fast if required env missing (do this before starting the server)
-if (!process.env.GROQ_API_KEY) {
-  console.error('FATAL: GROQ_API_KEY is not set. Set it in your environment or .env file.')
+// Keep startup possible when either provider is available; routing reports provider-specific failures.
+if (!process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
+  console.error('FATAL: Set GROQ_API_KEY or GEMINI_API_KEY in your environment or .env file.')
   process.exit(1)
 }
 

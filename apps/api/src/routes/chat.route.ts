@@ -20,16 +20,89 @@ type PublicChatResponse = {
   answer: string
   conversationId?: string
   mode: string
+  assistant?: 'nira' | 'elara' | 'solara'
+  provider?: 'gemini' | 'groq'
+  fallbackUsed?: boolean
 }
 
-function toPublicChatResponse(result: { text?: unknown; mode?: unknown }, conversationId?: string): PublicChatResponse {
+function toPublicChatResponse(result: {
+  text?: unknown
+  mode?: unknown
+  assistant?: unknown
+  provider?: unknown
+  fallbackUsed?: unknown
+}, conversationId?: string): PublicChatResponse {
+  const assistant = result.assistant === 'nira' || result.assistant === 'elara' || result.assistant === 'solara'
+    ? result.assistant
+    : undefined
+  const provider = result.provider === 'gemini' || result.provider === 'groq'
+    ? result.provider
+    : undefined
   return {
     ok: true,
     answer: typeof result.text === 'string' ? result.text : '',
     ...(conversationId ? { conversationId } : {}),
-    mode: typeof result.mode === 'string' ? result.mode : 'standard'
+    mode: typeof result.mode === 'string' ? result.mode : 'standard',
+    ...(assistant ? { assistant } : {}),
+    ...(provider ? { provider } : {}),
+    ...(typeof result.fallbackUsed === 'boolean' ? { fallbackUsed: result.fallbackUsed } : {})
   }
 }
+
+router.post('/alternative', createOptionalSupabaseAuthMiddleware(), async (req: Request, res: Response) => {
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
+  const responseStyle = req.body?.responseStyle
+  if (!message || message.length > 4000) return res.status(400).json({ error: 'A message of 1-4000 characters is required.' })
+  if (responseStyle !== 'simpler' && responseStyle !== 'more_detail') {
+    return res.status(400).json({ error: 'Choose a supported answer style.' })
+  }
+
+  try {
+    const userId = req.auth?.userId
+    const conversationId = typeof req.body?.conversationId === 'string' ? req.body.conversationId : undefined
+    const mode = mapClientMode(typeof req.body?.mode === 'string' ? req.body.mode : undefined)
+    const conversationHistory = userId
+      ? await supabaseChatService.getHistory({ userId, accessToken: req.auth!.accessToken }, conversationId, 12)
+      : null
+    const result = await cognitaService.handleMessage({
+      userId,
+      message,
+      conversationId,
+      mode,
+      conversationHistory: conversationHistory?.history || [],
+      responseStyle
+    })
+    return res.json(toPublicChatResponse(result))
+  } catch (error: any) {
+    console.error('chat.alternative error', { name: error?.name || 'Error' })
+    return res.status(500).json({ error: 'That answer style is unavailable right now. Please try again.' })
+  }
+})
+
+router.post('/feedback', authenticateSupabaseRequest, async (req: Request, res: Response) => {
+  const selected = req.body?.selected
+  const alternativeStyle = req.body?.alternativeStyle
+  if (selected !== 'original' && selected !== 'alternative') {
+    return res.status(400).json({ error: 'Choose which answer was more helpful.' })
+  }
+  if (alternativeStyle !== 'simpler' && alternativeStyle !== 'more_detail') {
+    return res.status(400).json({ error: 'Choose a supported answer style.' })
+  }
+
+  try {
+    const userId = req.auth?.userId
+    if (!userId) return res.status(401).json({ error: 'authentication required' })
+    const result = await cognitaService.recordAnswerPreference({
+      userId,
+      selected,
+      alternativeStyle
+    })
+    return res.json({ ok: true, preferredExplanationDepth: result.preferredExplanationDepth })
+  } catch (error: any) {
+    console.error('chat.feedback error', { name: error?.name || 'Error' })
+    return res.status(500).json({ error: 'Your answer preference could not be saved right now.' })
+  }
+})
 
 router.post('/', createOptionalSupabaseAuthMiddleware(), async (req: Request, res: Response) => {
   const requestStartedAt = performance.now()

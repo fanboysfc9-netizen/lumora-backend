@@ -12,7 +12,24 @@ import * as THREE from 'three'
 import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
 import ArticlesWorkspace from '../components/ArticlesWorkspace'
 
-type Msg = { role: 'user' | 'assistant' | 'system'; text: string; id?: string; subject?: string; mode?: string; targetId?: string; retryText?: string }
+type Msg = {
+  role: 'user' | 'assistant' | 'system'
+  text: string
+  id?: string
+  subject?: string
+  mode?: string
+  targetId?: string
+  retryText?: string
+  assistant?: string
+  provider?: 'gemini' | 'groq'
+  fallbackUsed?: boolean
+  comparison?: {
+    style: 'simpler' | 'more_detail'
+    answer: string
+    selected?: 'original' | 'alternative'
+    feedbackStatus?: 'saving' | 'saved' | 'local' | 'error'
+  }
+}
 type Project = { id: string; title: string; description: string; subject: string; goal?: string; deadline?: string | null; status?: string; progress_percent?: number; created_at?: string; updated_at?: string }
 type PlanTopic = { id?: string; week_number: number; title: string; lesson?: string; exercise?: string; completed: boolean; sort_order?: number }
 type StudyPlan = { id: string; title: string; objective: string; subject: string; learner_level: string; estimated_duration: string; schedule: string; available_time?: string; deadline?: string | null; status?: string; project_id?: string | null; study_plan_topics?: PlanTopic[] }
@@ -33,7 +50,7 @@ function canUseWebGL() {
   }
 }
 
-function ExperimentCanvas({ experimentId, values, running, stepSignal, resetSignal, onReadouts }: { experimentId: string; values: Record<string, number>; running: boolean; stepSignal: number; resetSignal: number; onReadouts: (readouts: Array<{ label: string; value: string }>) => void }) {
+function ExperimentCanvas({ experimentId, values, running, stepSignal, resetSignal, zoom, onReadouts }: { experimentId: string; values: Record<string, number>; running: boolean; stepSignal: number; resetSignal: number; zoom: number; onReadouts: (readouts: Array<{ label: string; value: string }>) => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const stateRef = useRef<ExperimentState | null>(null)
   const experimentRef = useRef(experimentById(experimentId))
@@ -125,6 +142,9 @@ function ExperimentCanvas({ experimentId, values, running, stepSignal, resetSign
       const context = canvas.getContext('2d')
       if (context && state) {
         context.setTransform(ratio, 0, 0, ratio, 0, 0)
+        context.translate(width / 2, height / 2)
+        context.scale(zoom, zoom)
+        context.translate(-width / 2, -height / 2)
         experiment.draw(context, state, width, height)
         if (now - lastReadoutUpdate >= 100) {
           onReadoutsRef.current(experiment.readouts(state))
@@ -135,7 +155,7 @@ function ExperimentCanvas({ experimentId, values, running, stepSignal, resetSign
     }
     frame = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(frame)
-  }, [experimentId])
+  }, [experimentId, zoom])
   return <canvas ref={canvasRef} className="physics-canvas experiment-canvas" aria-label={experimentById(experimentId).title} />
 }
 
@@ -610,6 +630,7 @@ export default function Page() {
   const [experimentStepSignal, setExperimentStepSignal] = useState(0)
   const [experimentResetSignal, setExperimentResetSignal] = useState(0)
   const [experimentFullscreen, setExperimentFullscreen] = useState(false)
+  const [experimentZoom, setExperimentZoom] = useState(1)
   const [simulationResetToken, setSimulationResetToken] = useState(0)
   const [simulationAcceleration, setSimulationAcceleration] = useState(2)
   const [simulationVelocity, setSimulationVelocity] = useState(2)
@@ -629,6 +650,12 @@ export default function Page() {
   const defaultStats = { totalMessages: 0, responses: 0, understood: 0, subjects: {} as Record<string, { messages: number; understood: number }> }
   const [stats, setStats] = useState(() => defaultStats)
   const [messages, setMessages] = useState<Msg[]>([])
+  const [alternativeLoadingId, setAlternativeLoadingId] = useState<string | null>(null)
+  const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null)
+  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false)
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
+  const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [messageActionError, setMessageActionError] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
@@ -931,6 +958,13 @@ export default function Page() {
     }
   }, [messages, isThinking])
 
+  useEffect(() => {
+    const textarea = chatInputRef.current
+    if (!textarea) return
+    textarea.style.height = 'auto'
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`
+  }, [input])
+
   const ensureRecognition = useCallback(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
     if (!SpeechRecognition) {
@@ -1028,6 +1062,7 @@ export default function Page() {
   useEffect(() => {
     ensureRecognition()
     return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
       if (animationRef.current) cancelAnimationFrame(animationRef.current)
       if (vadIntervalRef.current) { clearInterval(vadIntervalRef.current); vadIntervalRef.current = null }
       if (streamRef.current) { try { streamRef.current.getTracks().forEach((t: any) => t.stop()) } catch (_) {} streamRef.current = null }
@@ -1408,8 +1443,19 @@ export default function Page() {
           setConversationId(data.conversationId)
         }
         const assistantText = typeof data.answer === 'string' ? data.answer : ''
-        const assistantMsg: Msg = { role: 'assistant', text: assistantText, id: `a-${messageStamp}`, subject, mode: activeMode, ...(attachment ? {} : { retryText: text }) }
+        const assistantMsg: Msg = {
+          role: 'assistant',
+          text: assistantText,
+          id: `a-${messageStamp}`,
+          subject,
+          mode: activeMode,
+          ...(typeof data.assistant === 'string' ? { assistant: data.assistant } : {}),
+          ...(data.provider === 'gemini' || data.provider === 'groq' ? { provider: data.provider } : {}),
+          ...(data.fallbackUsed === true ? { fallbackUsed: true } : {}),
+          ...(attachment ? {} : { retryText: text })
+        }
         setMessages((m) => [...m, assistantMsg])
+        if (voiceRepliesEnabled) speakMessage(assistantMsg)
         setMode(data.mode || activeMode || 'chat')
         const isEdu = isComplexResponse(assistantText) || activeMode === 'research'
         recordResponseReceived(assistantMsg.id!, subject, assistantText, isEdu)
@@ -1574,6 +1620,123 @@ export default function Page() {
     }
   }
 
+  function speakMessage(message: Msg) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setMessageActionError('Read aloud is not supported in this browser.')
+      return
+    }
+    if (speakingMessageId === message.id) {
+      window.speechSynthesis.cancel()
+      speechUtteranceRef.current = null
+      setSpeakingMessageId(null)
+      return
+    }
+
+    window.speechSynthesis.cancel()
+    const spokenText = message.text
+      .replace(/```[\s\S]*?```/g, ' Code example omitted. ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^#{1,6}\s*/gm, '')
+      .replace(/[*_~>#]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const utterance = new SpeechSynthesisUtterance(spokenText)
+    utterance.rate = 1
+    utterance.onend = () => {
+      if (speechUtteranceRef.current === utterance) {
+        speechUtteranceRef.current = null
+        setSpeakingMessageId(null)
+      }
+    }
+    utterance.onerror = () => {
+      if (speechUtteranceRef.current === utterance) {
+        speechUtteranceRef.current = null
+        setSpeakingMessageId(null)
+        setMessageActionError('Read aloud stopped unexpectedly. Please try again.')
+      }
+    }
+    speechUtteranceRef.current = utterance
+    setSpeakingMessageId(message.id || null)
+    setMessageActionError(null)
+    window.speechSynthesis.speak(utterance)
+  }
+
+  async function generateAnswerAlternative(message: Msg, style: 'simpler' | 'more_detail') {
+    const messageId = message.id
+    if (!messageId || !API_URL || alternativeLoadingId) return
+    const precedingUser = messages.slice(0, messages.indexOf(message)).reverse().find((item) => item.role === 'user')
+    const question = message.retryText || precedingUser?.text
+    if (!question) {
+      setMessageActionError('There is no previous question to compare.')
+      return
+    }
+
+    setAlternativeLoadingId(messageId)
+    setMessageActionError(null)
+    try {
+      const requestBody = JSON.stringify({
+        message: question,
+        conversationId,
+        mode: message.mode || activeMode,
+        responseStyle: style
+      })
+      const response = session
+        ? await authenticatedFetch(`${API_URL}/alternative`, session, { method: 'POST', body: requestBody })
+        : await fetch(`${API_URL}/alternative`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody
+          })
+      const data = await response.json()
+      if (!response.ok || !data?.ok || typeof data.answer !== 'string' || !data.answer.trim()) {
+        throw new Error(data?.error || 'A different answer could not be generated.')
+      }
+      setMessages((current) => current.map((item) => item.id === messageId
+        ? { ...item, comparison: { style, answer: data.answer } }
+        : item))
+    } catch (error) {
+      setMessageActionError(error instanceof Error ? error.message : 'A different answer could not be generated.')
+    } finally {
+      setAlternativeLoadingId(null)
+    }
+  }
+
+  async function chooseAnswerPreference(message: Msg, selected: 'original' | 'alternative') {
+    if (!message.id || !message.comparison || message.comparison.selected) return
+    const status = session ? 'saving' : 'local'
+    setMessages((current) => current.map((item) => item.id === message.id
+      ? { ...item, comparison: { ...item.comparison!, selected, feedbackStatus: status } }
+      : item))
+    if (!session || !API_URL) return
+
+    setFeedbackSavingId(message.id)
+    try {
+      const response = await authenticatedFetch(`${API_URL}/feedback`, session, {
+        method: 'POST',
+        body: JSON.stringify({
+          selected,
+          alternativeStyle: message.comparison.style,
+          conversationId,
+          mode: message.mode || activeMode
+        })
+      })
+      const data = await response.json()
+      if (!response.ok || !data?.ok) throw new Error(data?.error || 'Preference could not be saved.')
+      setMessages((current) => current.map((item) => item.id === message.id && item.comparison
+        ? { ...item, comparison: { ...item.comparison, feedbackStatus: 'saved' } }
+        : item))
+    } catch (error) {
+      setMessages((current) => current.map((item) => item.id === message.id && item.comparison
+        ? { ...item, comparison: { ...item.comparison, selected: undefined, feedbackStatus: 'error' } }
+        : item))
+      setMessageActionError(error instanceof Error ? error.message : 'Preference could not be saved.')
+    } finally {
+      setFeedbackSavingId(null)
+    }
+  }
+
   function retryAssistantMessage(messageIndex: number) {
     if (isThinking) return
     const message = messages[messageIndex]
@@ -1620,7 +1783,7 @@ export default function Page() {
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Conversation unavailable')
       setWorkspaceView('chat')
       setConversationId(conversation.id)
-      setMessages(Array.isArray(data.history) ? data.history.map((message: any) => ({ role: message.role, text: message.text })) : [])
+      setMessages(Array.isArray(data.history) ? data.history.map((message: any, index: number) => ({ role: message.role, text: message.text, id: `h-${conversation.id}-${index}` })) : [])
       setMobileNavOpen(false)
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Conversation unavailable')
@@ -2125,7 +2288,57 @@ export default function Page() {
     const experiment = experimentById(activeExperimentId)
     const selectExperiment = (id: string) => { const next = experimentById(id); setActiveExperimentId(id); setExperimentValues(Object.fromEntries(next.params.map((param) => [param.key, param.value]))); setExperimentReadouts([]); setExperimentResetSignal((value) => value + 1); setSimulationPlaying(false) }
     const updateParam = (key: string, value: number) => setExperimentValues((current) => ({ ...current, [key]: value }))
-    return <section className={`workspace-content experiment-workspace ${experimentFullscreen ? 'experiment-fullscreen' : ''}`}><div className="workspace-heading"><div><span className="experiment-eyebrow">Interactive simulation</span><h1>{experiment.title}</h1><p className="workspace-muted">Offline experiment with direct controls, visible equations, and live measurements.</p></div><button type="button" className="text-button" onClick={() => setExperimentFullscreen((value) => !value)}>{experimentFullscreen ? 'Exit focus' : 'Focus stage'}</button></div><div className="experiment-toolbar"><span>{experiment.category}</span><strong>{simulationPlaying ? 'Running' : 'Paused'}</strong><div><button type="button" className="primary-button" onClick={() => setSimulationPlaying((value) => !value)}>{simulationPlaying ? 'Pause' : 'Play'}</button><button type="button" className="text-button" onClick={() => { setSimulationPlaying(false); setExperimentResetSignal((value) => value + 1) }}>Reset</button><button type="button" className="text-button" onClick={() => setExperimentStepSignal((value) => value + 1)}>Step</button></div></div><div className="experiment-layout"><aside className="experiment-sidebar"><strong>Explore</strong>{['Physics', 'Chemistry', 'Biology'].map((category) => <div key={category}><span className="experiment-category">{category}</span>{EXPERIMENTS.filter((item) => category === 'Physics' ? item.category !== 'Chemistry' && item.category !== 'Biology' : item.category === category).map((item) => <button type="button" key={item.id} className={item.id === experiment.id ? 'experiment-nav active' : 'experiment-nav'} onClick={() => selectExperiment(item.id)}>{item.title}</button>)}</div>)}</aside><div className="experiment-main"><div className="experiment-canvas-wrap"><ExperimentCanvas experimentId={experiment.id} values={experimentValues} running={simulationPlaying} stepSignal={experimentStepSignal} resetSignal={experimentResetSignal} onReadouts={setExperimentReadouts} /></div><div className="experiment-readouts">{experimentReadouts.map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div></div><aside className="experiment-controls"><strong>Adjust variables</strong>{experiment.params.map((param) => <label key={param.key}>{param.label}<output>{Number(experimentValues[param.key] ?? param.value).toFixed(param.step < 1 ? 2 : 0)}</output><input aria-label={param.label} type="range" min={param.min} max={param.max} step={param.step} value={experimentValues[param.key] ?? param.value} onChange={(event) => updateParam(param.key, Number(event.target.value))} /></label>)}</aside></div></section>
+    return (
+      <section className={`workspace-content experiment-workspace ${experimentFullscreen ? 'experiment-fullscreen' : ''}`}>
+        <div className="workspace-heading">
+          <div>
+            <span className="experiment-eyebrow">Interactive simulation</span>
+            <h1>{experiment.title}</h1>
+            <p className="workspace-muted">A hands-on lab with responsive controls, adjustable zoom, and live measurements.</p>
+          </div>
+          <button type="button" className="text-button" onClick={() => setExperimentFullscreen((value) => !value)}>{experimentFullscreen ? 'Exit focus' : 'Focus stage'}</button>
+        </div>
+        <div className="experiment-toolbar">
+          <div className="experiment-status"><span>{experiment.category}</span><strong className={simulationPlaying ? 'is-running' : ''}>{simulationPlaying ? 'Live experiment' : 'Paused'}</strong></div>
+          <div className="experiment-transport">
+            <button type="button" className="primary-button" onClick={() => setSimulationPlaying((value) => !value)}>{simulationPlaying ? 'Pause' : 'Play'}</button>
+            <button type="button" className="text-button" onClick={() => { setSimulationPlaying(false); setExperimentResetSignal((value) => value + 1) }}>Reset</button>
+            <button type="button" className="text-button" onClick={() => setExperimentStepSignal((value) => value + 1)}>Step</button>
+          </div>
+          <label className="experiment-zoom">
+            <span>Stage zoom <output>{Math.round(experimentZoom * 100)}%</output></span>
+            <input aria-label="Simulation stage zoom" type="range" min="0.75" max="1.4" step="0.05" value={experimentZoom} onChange={(event) => setExperimentZoom(Number(event.target.value))} />
+          </label>
+        </div>
+        <div className="experiment-layout">
+          <aside className="experiment-sidebar">
+            <strong>Explore experiments</strong>
+            {['Physics', 'Chemistry', 'Biology'].map((category) => <div key={category}>
+              <span className="experiment-category">{category}</span>
+              {EXPERIMENTS.filter((item) => category === 'Physics' ? item.category !== 'Chemistry' && item.category !== 'Biology' : item.category === category).map((item) => (
+                <button type="button" key={item.id} className={item.id === experiment.id ? 'experiment-nav active' : 'experiment-nav'} onClick={() => selectExperiment(item.id)}>{item.title}</button>
+              ))}
+            </div>)}
+          </aside>
+          <div className="experiment-main">
+            <div className="experiment-canvas-wrap">
+              <ExperimentCanvas experimentId={experiment.id} values={experimentValues} running={simulationPlaying} stepSignal={experimentStepSignal} resetSignal={experimentResetSignal} zoom={experimentZoom} onReadouts={setExperimentReadouts} />
+              <span className="experiment-stage-label">{experiment.title}</span>
+            </div>
+            <div className="experiment-readouts">{experimentReadouts.map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>
+          </div>
+          <aside className="experiment-controls">
+            <strong>Adjust variables</strong>
+            <span className="experiment-controls-hint">Drag a control to explore its effect.</span>
+            {experiment.params.map((param) => <label key={param.key}>
+              <span>{param.label}</span>
+              <output>{Number(experimentValues[param.key] ?? param.value).toFixed(param.step < 1 ? 2 : 0)}</output>
+              <input aria-label={param.label} type="range" min={param.min} max={param.max} step={param.step} value={experimentValues[param.key] ?? param.value} onChange={(event) => updateParam(param.key, Number(event.target.value))} />
+            </label>)}
+          </aside>
+        </div>
+      </section>
+    )
   }
 
   function renderYouTubeView() {
@@ -2279,11 +2492,33 @@ export default function Page() {
                     <div className={`bubble ${m.role === 'user' ? 'user' : 'assistant'}`}>
                       {m.role === 'assistant' ? renderParsedText(m.text) : <div className="whitespace-pre-line">{m.text}</div>}
                     </div>
+                    {m.role === 'assistant' && m.provider && <span className="provider-attribution">
+                      {m.assistant ? `${m.assistant.charAt(0).toUpperCase()}${m.assistant.slice(1)} · ` : ''}{m.provider === 'gemini' ? 'Google Gemini' : 'Groq'}{m.fallbackUsed ? ' · fallback' : ''}
+                    </span>}
                     <div className="message-actions">
                       <button type="button" onClick={() => void copyMessage(m, messageKey)}>{copiedMessageId === messageKey ? 'Copied' : 'Copy'}</button>
+                        {m.role === 'assistant' && m.id && <button type="button" onClick={() => speakMessage(m)}>{speakingMessageId === m.id ? 'Stop voice' : 'Read aloud'}</button>}
+                        {m.role === 'assistant' && canRetry && !m.comparison && <button type="button" onClick={() => void generateAnswerAlternative(m, 'simpler')} disabled={alternativeLoadingId === m.id || alternativeLoadingId !== null}>{alternativeLoadingId === m.id ? 'Creating alternative…' : 'Try a simpler answer'}</button>}
+                        {m.role === 'assistant' && canRetry && !m.comparison && <button type="button" onClick={() => void generateAnswerAlternative(m, 'more_detail')} disabled={alternativeLoadingId === m.id || alternativeLoadingId !== null}>{alternativeLoadingId === m.id ? 'Creating alternative…' : 'Try more detail'}</button>}
                       {m.role === 'assistant' && canRetry && <button type="button" onClick={() => retryAssistantMessage(messageIndex)} disabled={isThinking}>Try again</button>}
                       {m.role === 'assistant' && <button type="button" onClick={() => branchToNewChat(m, messageIndex)} disabled={isThinking}>Branch to new chat</button>}
                     </div>
+                      {m.role === 'assistant' && m.comparison && <section className="answer-comparison" aria-label="Compare answer styles">
+                        <div className="answer-comparison-heading"><strong>{m.comparison.style === 'simpler' ? 'Simpler version' : 'More detailed version'}</strong><span>Compare both answers and choose what helped most.</span></div>
+                        <div className="answer-comparison-grid">
+                          <article className={m.comparison.selected === 'original' ? 'answer-option selected' : 'answer-option'}>
+                            <span>Original</span><div>{renderParsedText(m.text)}</div>
+                            <button type="button" className="text-button" onClick={() => void chooseAnswerPreference(m, 'original')} disabled={Boolean(m.comparison.selected) || feedbackSavingId === m.id}>I prefer this</button>
+                          </article>
+                          <article className={m.comparison.selected === 'alternative' ? 'answer-option selected' : 'answer-option'}>
+                            <span>{m.comparison.style === 'simpler' ? 'Simpler' : 'More detail'}</span><div>{renderParsedText(m.comparison.answer)}</div>
+                            <button type="button" className="text-button" onClick={() => void chooseAnswerPreference(m, 'alternative')} disabled={Boolean(m.comparison.selected) || feedbackSavingId === m.id}>I prefer this</button>
+                          </article>
+                        </div>
+                        {m.comparison.feedbackStatus === 'saved' && <p className="answer-feedback-status" role="status">Preference saved. Lumora will use it to tune future explanations.</p>}
+                        {m.comparison.feedbackStatus === 'local' && <p className="answer-feedback-status" role="status">Choice noted for this chat. Sign in to improve future recommendations.</p>}
+                        {m.comparison.feedbackStatus === 'error' && <p className="answer-feedback-status error" role="status">Your choice was not saved. Select your preferred answer again to retry.</p>}
+                      </section>}
                   </div>
                 )
               })}
@@ -2337,6 +2572,23 @@ export default function Page() {
                   {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
                 </div>
               </div>
+
+              <button
+                type="button"
+                className={`voice-replies-toggle ${voiceRepliesEnabled ? 'active' : ''}`}
+                onClick={() => {
+                  if (voiceRepliesEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel()
+                    speechUtteranceRef.current = null
+                    setSpeakingMessageId(null)
+                  }
+                  setVoiceRepliesEnabled(!voiceRepliesEnabled)
+                }}
+                aria-pressed={voiceRepliesEnabled}
+                title="Toggle spoken AI replies"
+              >
+                {voiceRepliesEnabled ? 'Voice on' : 'Voice off'}
+              </button>
 
               <button
                 onClick={() => handleSend()}

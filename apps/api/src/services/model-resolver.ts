@@ -1,17 +1,17 @@
 export type LumoraModel = 'nira' | 'elara' | 'solara'
+export type ModelProvider = 'gemini' | 'groq'
 
 export type ModelResolution = {
   identity: LumoraModel
-  provider: 'groq'
+  provider: ModelProvider
   model: string
-  fallbackModel: string
-  fallbackUsed: boolean
+  fallback: { provider: 'groq'; model: string } | null
 }
 
-const DEFAULT_MODELS: Record<LumoraModel, string> = {
-  nira: 'openai/gpt-oss-20b',
-  elara: 'qwen/qwen3.6-27b',
-  solara: 'openai/gpt-oss-120b'
+const MODEL_DEFAULTS: Record<LumoraModel, string> = {
+  nira: 'qwen/qwen3.8-27b',
+  elara: 'openai/gpt-oss-120b',
+  solara: 'gemini-3.6-flash'
 }
 
 const MODEL_ENV_KEYS: Record<LumoraModel, string> = {
@@ -20,41 +20,26 @@ const MODEL_ENV_KEYS: Record<LumoraModel, string> = {
   solara: 'LUMORA_SOLARA_MODEL'
 }
 
-const FALLBACK_ENV_KEY = 'LUMORA_FALLBACK_MODEL'
-
-export const SUPPORTED_GROQ_MODEL_IDS = [
-  'openai/gpt-oss-20b',
-  'qwen/qwen3.6-27b',
-  'openai/gpt-oss-120b'
-] as const
-
-const SUPPORTED_GROQ_MODELS = new Set<string>(SUPPORTED_GROQ_MODEL_IDS)
+export const DEFAULT_FALLBACK_MODEL = 'openai/gpt-oss-20b'
 
 function configuredModel(identity: LumoraModel) {
-  return process.env[MODEL_ENV_KEYS[identity]]?.trim() || DEFAULT_MODELS[identity]
+  return process.env[MODEL_ENV_KEYS[identity]]?.trim() || MODEL_DEFAULTS[identity]
 }
 
 function configuredFallbackModel() {
-  return process.env[FALLBACK_ENV_KEY]?.trim() || DEFAULT_MODELS.nira
-}
-
-function isSupportedModel(model: string) {
-  return SUPPORTED_GROQ_MODELS.has(model)
+  return process.env.LUMORA_FALLBACK_MODEL?.trim() || DEFAULT_FALLBACK_MODEL
 }
 
 export function modelForMode(mode: string): LumoraModel {
   switch (mode) {
-    case 'nira':
-      return 'nira'
     case 'elara':
-      return 'elara'
-    case 'solara':
-      return 'solara'
     case 'coding':
     case 'research':
       return 'elara'
+    case 'solara':
     case 'creative':
       return 'solara'
+    case 'nira':
     case 'standard':
     case 'fast':
     default:
@@ -69,15 +54,14 @@ export function resolveLumoraModel(identity: string = 'nira'): ModelResolution {
   }
 
   const selectedIdentity = normalized as LumoraModel
-  const fallbackModel = isSupportedModel(configuredFallbackModel()) ? configuredFallbackModel() : DEFAULT_MODELS.nira
-  const configuredPrimary = configuredModel(selectedIdentity)
-  const model = isSupportedModel(configuredPrimary) ? configuredPrimary : fallbackModel
-
+  const provider: ModelProvider = selectedIdentity === 'solara' ? 'gemini' : 'groq'
+  const fallbackModel = configuredFallbackModel()
   return {
     identity: selectedIdentity,
-    provider: 'groq',
-    model,
-    fallbackModel,
-    fallbackUsed: model !== configuredPrimary
+    provider,
+    model: configuredModel(selectedIdentity),
+    fallback: provider === 'gemini' || fallbackModel !== configuredModel(selectedIdentity)
+      ? { provider: 'groq', model: fallbackModel }
+      : null
   }
 }

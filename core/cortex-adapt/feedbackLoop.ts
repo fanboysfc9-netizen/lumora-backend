@@ -8,6 +8,29 @@ import { movingAverage, normalizeDepth, clamp, conservativeBlend } from './scori
 import globalEngine from './globalEngine'
 import ruleEvolution from './ruleEvolution'
 
+export async function recordAnswerPreference(options: {
+  userId: string
+  selected: 'original' | 'alternative'
+  alternativeStyle: 'simpler' | 'more_detail'
+}) {
+  const { userId, selected, alternativeStyle } = options
+  const profile = await getOrCreateProfile(userId)
+  const alternativeDirection = alternativeStyle === 'simpler' ? -1 : 1
+  const direction = selected === 'alternative' ? alternativeDirection : -alternativeDirection
+  const previousDepth = profile.preferredExplanationDepth
+  const nextDepth = normalizeDepth(previousDepth + direction * 0.04)
+
+  await updateProfile(userId, { preferredExplanationDepth: nextDepth })
+  await recordAdaptationEvent(userId, {
+    timestamp: Date.now(),
+    reason: `answer-preference:${selected}:${alternativeStyle}`,
+    delta: { engagementScore: selected === 'alternative' ? 0.02 : 0.01 },
+    outcome: 'success'
+  })
+
+  return { preferredExplanationDepth: nextDepth }
+}
+
 /**
  * Process the outcome of an interaction and record adaptation events.
  * This is intentionally lightweight and conservative: it records compact,

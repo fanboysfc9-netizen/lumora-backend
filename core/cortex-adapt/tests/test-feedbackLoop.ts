@@ -1,4 +1,4 @@
-import { processInteractionOutcome } from '../feedbackLoop'
+import { processInteractionOutcome, recordAnswerPreference } from '../feedbackLoop'
 import { getOrCreateProfile } from '../learningProfile'
 import memoryService from '../../memory/memory.service'
 
@@ -21,6 +21,19 @@ export async function run() {
   const updated = await memoryService.getUserProfile(userId)
 
   assert(updated && Array.isArray(updated.adaptationHistory) && updated.adaptationHistory.length > 0, 'adaptationHistory should be appended')
+
+  const initialDepth = updated.preferredExplanationDepth
+  await recordAnswerPreference({
+    userId,
+    selected: 'alternative',
+    alternativeStyle: 'simpler'
+  })
+  const preferenceUpdated = await memoryService.getUserProfile(userId)
+  assert(preferenceUpdated.preferredExplanationDepth < initialDepth, 'choosing a simpler answer should gently lower preferred explanation depth')
+  assert(
+    preferenceUpdated.adaptationHistory.some((event: any) => event.reason === 'answer-preference:alternative:simpler'),
+    'answer preference should be recorded without answer content'
+  )
 
   console.log('[PASS] feedbackLoop')
 }
