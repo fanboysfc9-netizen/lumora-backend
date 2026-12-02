@@ -23,7 +23,7 @@ type PublicChatResponse = {
   answer: string
   conversationId?: string
   mode: string
-  assistant?: 'nira' | 'elara' | 'solara'
+  assistant?: 'nira' | 'elara' | 'solara' | 'lumorax'
   provider?: 'gemini' | 'groq'
   model?: string
   fallbackUsed?: boolean
@@ -37,7 +37,7 @@ function toPublicChatResponse(result: {
   model?: unknown
   fallbackUsed?: unknown
 }, conversationId?: string): PublicChatResponse {
-  const assistant = result.assistant === 'nira' || result.assistant === 'elara' || result.assistant === 'solara'
+  const assistant = result.assistant === 'nira' || result.assistant === 'elara' || result.assistant === 'solara' || result.assistant === 'lumorax'
     ? result.assistant
     : undefined
   const provider = result.provider === 'gemini' || result.provider === 'groq'

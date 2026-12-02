@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "test:cortex": "ts-node ../../core/cortex-adapt/tests/run-tests.ts",
     "test:articles": "ts-node src/tests/articles-service.test.ts",
-    "test:ai-models": "ts-node src/tests/ai-provider-routing.test.ts && ts-node src/tests/groq-model-resolution.test.ts",
+    "test:ai-models": "ts-node src/tests/ai-provider-routing.test.ts && ts-node src/tests/groq-model-resolution.test.ts && ts-node src/tests/lumorax-knowledge.test.ts && ts-node src/tests/chat-routing.test.ts",
     "test:auth": "ts-node src/tests/auth-boundary.test.ts",
     "test:account": "ts-node src/tests/account-entitlement.test.ts",
     "start": "node dist/apps/api/src/index.js"

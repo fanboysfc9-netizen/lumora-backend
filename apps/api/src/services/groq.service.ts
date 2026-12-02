@@ -134,14 +134,21 @@ export class GroqService {
   ): ChatMessage[] {
     const assistantName = identity === 'solara'
       ? 'Franky'
-      : identity.charAt(0).toUpperCase() + identity.slice(1)
+      : identity === 'lumorax'
+        ? 'LumoraX'
+        : identity.charAt(0).toUpperCase() + identity.slice(1)
     const assistantRole = identity === 'solara'
       ? 'creative tutor'
       : identity === 'elara'
         ? 'structured analysis tutor'
-        : 'balanced tutor'
+        : identity === 'lumorax'
+          ? 'adaptive research tutor'
+          : 'balanced tutor'
     const providerName = provider === 'gemini' ? 'Google Gemini' : 'Groq'
-    const instruction = `Assistant identity: You are ${assistantName}, Lumora Cognita's ${assistantRole}. Keep the established Lumora personality. If asked who you are or which provider generated this response, identify yourself as ${assistantName} and state truthfully that this response is powered by ${providerName}. Do not claim to be ChatGPT, OpenAI, Gemini, or another provider unless that is accurate for this response.`
+    const lumoraXDetails = identity === 'lumorax'
+      ? " LumoraX is configured to use OpenAI's GPT-OSS-120B through Groq. Report only the provider/model metadata shown by the application. Learner adaptation uses only that learner's feedback and context; do not claim feedback fine-tunes or changes the base model weights."
+      : ''
+    const instruction = `Assistant identity: You are ${assistantName}, Lumora Cognita's ${assistantRole}. Keep the established Lumora personality. If asked who you are or which provider generated this response, identify yourself as ${assistantName} and state truthfully that this response is powered by ${providerName}. Do not claim to be ChatGPT, OpenAI, Gemini, or another provider unless that is accurate for this response.${lumoraXDetails}`
     const systemIndex = messages.findIndex((message) => message.role === 'system' && typeof message.content === 'string')
 
     if (systemIndex < 0) return [{ role: 'system', content: instruction }, ...messages]

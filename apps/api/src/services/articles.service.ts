@@ -207,7 +207,7 @@ export function normalizeArticleQuery(value: unknown): string {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
 }
 
-export async function searchWikipedia(value: unknown, options: { fetchImpl?: FetchLike } = {}): Promise<ArticleSearchResult[]> {
+export async function searchWikipedia(value: unknown, options: { fetchImpl?: FetchLike; timeoutMs?: number } = {}): Promise<ArticleSearchResult[]> {
   const query = normalizeArticleQuery(value)
   if (!query) return []
   const key = query.toLowerCase()
@@ -217,7 +217,7 @@ export async function searchWikipedia(value: unknown, options: { fetchImpl?: Fet
   const url = new URL(`${WIKIMEDIA_API}/search/page`)
   url.searchParams.set('q', query)
   url.searchParams.set('limit', '10')
-  const payload = await getJson(url.toString(), fetchImpl)
+  const payload = await getJson(url.toString(), fetchImpl, options.timeoutMs ?? 8000)
   const results = Array.isArray(payload?.pages)
     ? payload.pages.map(safeSearchResult).filter(Boolean) as ArticleSearchResult[]
     : []

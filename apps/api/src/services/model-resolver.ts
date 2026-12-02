@@ -1,4 +1,4 @@
-export type LumoraModel = 'nira' | 'elara' | 'solara'
+export type LumoraModel = 'nira' | 'elara' | 'solara' | 'lumorax'
 export type ModelProvider = 'gemini' | 'groq'
 
 export type ModelResolution = {
@@ -11,13 +11,15 @@ export type ModelResolution = {
 const MODEL_DEFAULTS: Record<LumoraModel, string> = {
   nira: 'qwen/qwen3.8-27b',
   elara: 'openai/gpt-oss-120b',
-  solara: 'gemini-3.6-flash'
+  solara: 'gemini-3.6-flash',
+  lumorax: 'openai/gpt-oss-120b'
 }
 
 const MODEL_ENV_KEYS: Record<LumoraModel, string> = {
   nira: 'LUMORA_NIRA_MODEL',
   elara: 'LUMORA_ELARA_MODEL',
-  solara: 'LUMORA_SOLARA_MODEL'
+  solara: 'LUMORA_SOLARA_MODEL',
+  lumorax: 'LUMORA_LUMORAX_MODEL'
 }
 
 export const DEFAULT_FALLBACK_MODEL = 'openai/gpt-oss-20b'
@@ -39,6 +41,8 @@ export function modelForMode(mode: string): LumoraModel {
     case 'solara':
     case 'creative':
       return 'solara'
+    case 'lumorax':
+      return 'lumorax'
     case 'nira':
     case 'standard':
     case 'fast':
@@ -49,7 +53,7 @@ export function modelForMode(mode: string): LumoraModel {
 
 export function resolveLumoraModel(identity: string = 'nira'): ModelResolution {
   const normalized = identity.trim().toLowerCase()
-  if (normalized !== 'nira' && normalized !== 'elara' && normalized !== 'solara') {
+  if (normalized !== 'nira' && normalized !== 'elara' && normalized !== 'solara' && normalized !== 'lumorax') {
     throw new RangeError(`Unsupported Lumora model: ${identity}`)
   }
 

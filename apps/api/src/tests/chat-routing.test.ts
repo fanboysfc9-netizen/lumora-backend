@@ -11,6 +11,7 @@ export function run() {
   assert(mapClientMode('nira') === 'standard', 'Nira must use the normal tutor path')
   assert(mapClientMode('elara') === 'research', 'Elara compatibility routing must remain intact')
   assert(mapClientMode('solara') === 'creative', 'Solara compatibility routing must remain intact')
+  assert(mapClientMode('lumorax') === 'lumorax', 'LumoraX must retain its model identity through chat routing')
 
   const routeSource = fs.readFileSync(path.resolve(__dirname, '../routes/chat.route.ts'), 'utf8')
   assert(routeSource.includes('message, conversationId, mode: mappedMode'), 'The original message must reach Cognita')

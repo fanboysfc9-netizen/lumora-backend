@@ -473,16 +473,18 @@ function MoleculeSimulationCanvas({ molecule, playing }: { molecule: typeof MOLE
   return <canvas ref={canvasRef} className="physics-canvas molecule-canvas" aria-label={`${molecule.name} molecule visualization`} />
 }
 
-type TutorName = 'Nira' | 'Elara' | 'Franky'
+type TutorName = 'Nira' | 'Elara' | 'Franky' | 'LumoraX'
 
 const TUTORS: Array<{ name: TutorName; mode: string; description: string }> = [
   { name: 'Nira', mode: 'nira', description: 'Balanced guidance' },
   { name: 'Elara', mode: 'elara', description: 'Structured analysis' },
-  { name: 'Franky', mode: 'solara', description: 'Idea generation' }
+  { name: 'Franky', mode: 'solara', description: 'Idea generation' },
+  { name: 'LumoraX', mode: 'lumorax', description: 'Adaptive research' }
 ]
 
 function tutorForMode(value: string): TutorName {
   const normalized = value.toLowerCase()
+  if (normalized === 'lumorax') return 'LumoraX'
   if (normalized === 'elara' || normalized === 'research') return 'Elara'
   if (normalized === 'solara' || normalized === 'creative') return 'Franky'
   return 'Nira'
@@ -1381,7 +1383,17 @@ export default function Page() {
         const boldParts = part.split(/(\*\*[^*]+\*\*|__[^_]+__)/g)
         return boldParts.map((boldPart, boldIdx) => {
           const match = boldPart.match(/^(?:\*\*|__)(.*?)(?:\*\*|__)$/)
-          return match ? <strong key={`${idx}-${boldIdx}`}>{match[1]}</strong> : boldPart
+          if (match) return <strong key={`${idx}-${boldIdx}`}>{match[1]}</strong>
+          return boldPart.split(/(https:\/\/[^\s<]+)/gi).map((textPart, linkIdx) => {
+            if (!/^https:\/\//i.test(textPart)) return textPart
+            try {
+              const url = new URL(textPart)
+              if (url.protocol !== 'https:' || url.username || url.password) return textPart
+              return <a key={`${idx}-${boldIdx}-link-${linkIdx}`} href={url.toString()} target="_blank" rel="noopener noreferrer">{textPart}</a>
+            } catch {
+              return textPart
+            }
+          })
         })
       })
     }
@@ -1589,7 +1601,7 @@ export default function Page() {
       const assistantLocal: Msg = { role: 'assistant', text: local, id: `a-local-${messageStamp}`, subject, mode: activeMode }
       setMessages((m) => [...m, assistantLocal])
       if (voiceConversationRef.current) speakMessage(assistantLocal)
-      const isEduLocal = isComplexResponse(assistantLocal.text) || activeMode === 'research'
+      const isEduLocal = isComplexResponse(assistantLocal.text) || activeMode === 'research' || activeMode === 'lumorax'
       recordResponseReceived(assistantLocal.id!, activeProjectContext?.subject || subject, assistantLocal.text, isEduLocal)
       maybeAskUnderstandingCheck(assistantLocal, isEduLocal)
       chatRequestInFlightRef.current = false
@@ -1652,7 +1664,7 @@ export default function Page() {
         setMessages((m) => [...m, assistantMsg])
         if (voiceConversationRef.current) speakMessage(assistantMsg)
         setMode(data.mode || activeMode || 'chat')
-        const isEdu = isComplexResponse(assistantText) || activeMode === 'research'
+        const isEdu = isComplexResponse(assistantText) || activeMode === 'research' || activeMode === 'lumorax'
         recordResponseReceived(assistantMsg.id!, requestSubject, assistantText, isEdu)
         maybeAskUnderstandingCheck(assistantMsg, isEdu)
         if (requestSession && data.conversationId) {
@@ -2801,7 +2813,7 @@ export default function Page() {
         <h2>Learning preferences</h2>
         <div className="settings-fields">
           <label>Appearance<select value={theme} onChange={(event) => setTheme(event.target.value)}><option value="light">Light</option><option value="dark">Dark</option></select></label>
-          <label>Default tutor<select value={activeTutor} onChange={(event) => setActiveMode(modeForTutor(event.target.value as TutorName))}><option value="Nira">Nira · Balanced guidance</option><option value="Elara">Elara · Structured analysis</option><option value="Franky">Franky · Idea generation</option></select></label>
+          <label>Default tutor<select value={activeTutor} onChange={(event) => setActiveMode(modeForTutor(event.target.value as TutorName))}>{TUTORS.map((tutor) => <option key={tutor.name} value={tutor.name}>{tutor.name} · {tutor.description}</option>)}</select></label>
           <label>Study subject<input value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={60} placeholder="e.g. Biology" /></label>
         </div>
         <p className="workspace-muted">These preferences are saved automatically on this device.</p>
@@ -3013,7 +3025,7 @@ export default function Page() {
                       {m.role === 'assistant' ? renderParsedText(m.text) : <div className="whitespace-pre-line">{m.text}</div>}
                     </div>
                     {m.role === 'assistant' && m.provider && <span className="provider-attribution">
-                      {m.assistant ? `${m.assistant.charAt(0).toUpperCase()}${m.assistant.slice(1)} · ` : ''}{m.provider === 'gemini' ? 'Google Gemini' : 'Groq'}{m.model ? ` · ${m.model}` : ''}{m.fallbackUsed ? ' · fallback' : ''}
+                      {m.assistant ? `${m.assistant === 'lumorax' ? 'LumoraX' : `${m.assistant.charAt(0).toUpperCase()}${m.assistant.slice(1)}`} · ` : ''}{m.provider === 'gemini' ? 'Google Gemini' : 'Groq'}{m.model ? ` · ${m.model}` : ''}{m.fallbackUsed ? ' · fallback' : ''}
                     </span>}
                     <div className="message-actions">
                       <button type="button" onClick={() => void copyMessage(m, messageKey)}>{copiedMessageId === messageKey ? 'Copied' : 'Copy'}</button>

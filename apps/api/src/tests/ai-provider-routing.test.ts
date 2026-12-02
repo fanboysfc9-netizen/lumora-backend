@@ -194,6 +194,19 @@ test('Elara and Nira call their configured Groq models', async (t) => {
     assert.equal(groq.requests.length, 1)
   })
 
+  test('LumoraX uses GPT-OSS-120B through Groq and identifies its adaptive role accurately', async () => {
+    const groq = fakeGroq(async () => completion('LumoraX response.'))
+    const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
+    const result = await service.createChatCompletion(contextMessages, { mode: 'research', lumoraModel: 'lumorax' })
+
+    assert.equal(result.success, true)
+    assert.equal(result.identity, 'lumorax')
+    assert.equal(result.providerUsed, 'groq')
+    assert.equal(result.modelUsed, 'openai/gpt-oss-120b')
+    assert.match(groq.requests[0].messages[0].content, /You are LumoraX/)
+    assert.match(groq.requests[0].messages[0].content, /do not claim feedback fine-tunes or changes the base model weights/)
+  })
+
   await t.test('Nira', async () => {
     const groq = fakeGroq(async () => completion('Nira response.'))
     const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
