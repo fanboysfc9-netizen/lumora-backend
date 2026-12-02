@@ -49,6 +49,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .conversation-history-item:hover .conversation-actions, .conversation-history-item:focus-within .conversation-actions { opacity: 1; }
 .conversation-actions button { border: 0; background: transparent; color: #77756e; font-size: 10px; padding: 4px; }
 .conversation-actions button:hover { color: #f5f2eb; }
+.conversation-rename-form, .conversation-delete-confirm { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.conversation-rename-form input { width: 140px; min-width: 0; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); color: var(--text); font: inherit; }
+.conversation-rename-form button, .conversation-delete-confirm button { min-height: 32px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; }
+.conversation-rename-form button:hover, .conversation-delete-confirm button:hover { border-color: var(--accent); color: var(--accent); }
+.conversation-rename-form.sidebar { flex: 1; }
+.conversation-rename-form.sidebar input { flex: 1; width: auto; font-size: 11px; }
+.conversation-delete-confirm span { color: var(--muted); font-size: 11px; }
+.settings-clear-confirm { flex-wrap: wrap; }
 .workspace-nav { display: grid; gap: 2px; }
 .nav-section-label { margin: 17px 10px 6px; color: #77756e; font-size: 10px; font-weight: 650; letter-spacing: .14em; text-transform: uppercase; }
 .nav-item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 40px; padding: 9px 10px; background: transparent; color: #aaa79f; font-size: 13px; transition: background .18s ease, color .18s ease; }
@@ -511,4 +519,59 @@ html.light-theme .identity-mode { color-scheme: light; }
   .voice-conversation-toggle { padding-right: 7px; padding-left: 7px; font-size: 10px; }
   .chat-input { align-items: flex-end; gap: 5px; }
   .chat-input-field { padding-right: 3px; padding-left: 3px; font-size: 14px; }
+}
+
+.personal-workspace { width: min(1040px, 100%); }
+.sidebar-signin { margin-left: auto; padding: 5px 8px; border: 1px solid #454238; border-radius: 7px; background: transparent; color: #d4b36a; font-size: 11px; }
+.sidebar-signin:hover { border-color: #d4b36a; color: #f5f2eb; }
+.personal-workspace .workspace-heading h1 { font-weight: 650; letter-spacing: -.035em; }
+.personal-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 24px 0; }
+.personal-metric-grid article { display: grid; align-content: start; gap: 8px; min-height: 96px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: linear-gradient(135deg, var(--surface), var(--raised)); }
+.personal-metric-grid article span { color: var(--muted); font-size: 12px; }
+.personal-metric-grid article strong { color: var(--text); font-size: 22px; font-weight: 650; letter-spacing: -.025em; }
+.memory-metric-grid article:last-child strong { font-size: 15px; line-height: 1.4; }
+.personal-panel { margin-top: 16px; padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.personal-panel h2 { margin: 0 0 10px; font-size: 16px; font-weight: 650; }
+.personal-panel > :last-child { margin-bottom: 0; }
+.subject-progress-list { display: grid; gap: 18px; margin-top: 16px; }
+.subject-progress-item { display: grid; gap: 8px; }
+.subject-progress-item > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
+.subject-progress-item strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.subject-progress-item span { color: var(--muted); font-size: 12px; }
+.subject-progress-track { height: 7px; overflow: hidden; border-radius: 8px; background: var(--border); }
+.subject-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.chat-library { display: grid; gap: 10px; margin-top: 20px; }
+.chat-library-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.chat-library-open { display: grid; gap: 4px; min-width: 0; padding: 2px; border: 0; background: transparent; color: var(--text); text-align: left; }
+.chat-library-open strong, .chat-library-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-library-open strong { font-size: 14px; font-weight: 600; }
+.chat-library-open span, .chat-library-open small { color: var(--muted); font-size: 12px; }
+.chat-library-actions { display: flex; gap: 6px; }
+.chat-library-actions button { min-height: 34px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted); font-size: 11px; }
+.chat-library-actions button:hover { border-color: var(--accent); color: var(--accent); }
+.settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 15px 0; }
+.settings-fields label, .settings-profile-form > label { display: grid; gap: 7px; color: var(--muted); font-size: 12px; }
+.settings-fields input, .settings-fields select, .settings-profile-form input { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; }
+.settings-profile-form > div { display: flex; gap: 10px; margin-top: 7px; }
+.settings-profile-form .primary-button { flex: 0 0 auto; }
+.danger-text-button, .danger-text-button:disabled { color: var(--danger); }
+.danger-text-button:disabled { opacity: .48; cursor: not-allowed; }
+.file-picker-panel { display: grid; justify-items: center; gap: 12px; max-width: 700px; margin: 24px auto 0; padding: clamp(22px, 5vw, 42px); text-align: center; }
+.file-picker-mark { display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--accent-soft); color: var(--accent); font-size: 28px; }
+.file-picker-panel h2, .file-picker-panel p { margin: 0; }
+.file-picker-panel .attachment-preview { width: 100%; text-align: left; }
+.file-picker-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.file-picker-actions .text-button { min-height: 42px; }
+
+@media (max-width: 680px) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+  .chat-input-field { font-size: 16px; }
+  .conversation-rename-form.sidebar input { font-size: 16px; }
+  .personal-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .personal-metric-grid article { min-height: 84px; padding: 12px; }
+  .personal-metric-grid article strong { font-size: 19px; }
+  .chat-library-card { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  .chat-library-actions { justify-content: flex-end; }
+  .settings-fields { grid-template-columns: 1fr; }
+  .settings-profile-form > div { flex-wrap: wrap; }
 }

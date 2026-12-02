@@ -9,6 +9,7 @@ import { getTimeGreeting } from '../utils/time-greeting'
 import { userScopedStorageKey } from '../utils/user-scoped-state'
 import { AdaptivePreferenceSummary, buildWelcomeRecommendation } from '../utils/welcome-recommendation'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
+import { GUEST_CONVERSATIONS_STORAGE_KEY, GuestConversationRecord, MAX_GUEST_CONVERSATIONS, parseGuestConversations, serializeGuestConversations } from '../utils/guest-chat-storage'
 import * as THREE from 'three'
 import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
 import ArticlesWorkspace from '../components/ArticlesWorkspace'
@@ -36,7 +37,7 @@ type Project = { id: string; title: string; description: string; subject: string
 type PlanTopic = { id?: string; week_number: number; title: string; lesson?: string; exercise?: string; completed: boolean; sort_order?: number }
 type StudyPlan = { id: string; title: string; objective: string; subject: string; learner_level: string; estimated_duration: string; schedule: string; available_time?: string; deadline?: string | null; status?: string; project_id?: string | null; study_plan_topics?: PlanTopic[] }
 type ProjectContext = { projectId?: string; projectName: string; subject?: string; studyPlanId?: string | null }
-type Conversation = { id: string; title: string; created_at: string; updated_at: string }
+type Conversation = { id: string; title: string; created_at: string; updated_at: string; messages?: Msg[] }
 type YouTubeVideo = { videoId: string; title: string; thumbnailUrl: string; channelTitle: string; publishedAt: string | null; watchUrl: string; embedUrl: string }
 type PendingAttachment = { file: File; previewUrl: string | null; kind: 'image' | 'document' }
 type PracticeKind = 'test' | 'quiz' | 'exam'
@@ -571,9 +572,11 @@ export default function Page() {
   const [profileMessage, setProfileMessage] = useState<string | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const previousUserIdRef = useRef<string | null>(null)
+  const skipInitialGuestHistoryWriteRef = useRef(false)
   const [theme, setTheme] = useState<string>('light')
-  const [showStats, setShowStats] = useState(false)
-  const [workspaceView, setWorkspaceView] = useState<'chat' | 'projects' | 'plans' | 'billing' | 'youtube' | 'homework' | 'practice' | 'simulations' | 'resources' | 'articles'>('chat')
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false)
+  const [preferenceStorageError, setPreferenceStorageError] = useState<string | null>(null)
+  const [workspaceView, setWorkspaceView] = useState<'chat' | 'chats' | 'projects' | 'plans' | 'billing' | 'youtube' | 'homework' | 'practice' | 'simulations' | 'resources' | 'articles' | 'progress' | 'memory' | 'settings' | 'files'>('chat')
   const [projects, setProjects] = useState<Project[]>([])
   const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
@@ -609,6 +612,10 @@ export default function Page() {
   const [planDeadline, setPlanDeadline] = useState('')
   const [planProjectId, setPlanProjectId] = useState<string | undefined>(undefined)
   const [workspaceError, setWorkspaceError] = useState<string | null>(null)
+  const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null)
+  const [conversationRenameDraft, setConversationRenameDraft] = useState('')
+  const [confirmDeleteConversationId, setConfirmDeleteConversationId] = useState<string | null>(null)
+  const [confirmClearBrowserChats, setConfirmClearBrowserChats] = useState(false)
   const [youtubeQuery, setYoutubeQuery] = useState('')
   const [youtubeVideos, setYoutubeVideos] = useState<YouTubeVideo[]>([])
   const [selectedVideo, setSelectedVideo] = useState<YouTubeVideo | null>(null)
@@ -676,8 +683,12 @@ export default function Page() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const [messageActionError, setMessageActionError] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | null>(null)
+  const [guestConversationId, setGuestConversationId] = useState<string | null>(null)
   const chatRequestInFlightRef = useRef(false)
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const [guestConversations, setGuestConversations] = useState<GuestConversationRecord[]>([])
+  const [guestHistoryReady, setGuestHistoryReady] = useState(false)
+  const [guestHistoryError, setGuestHistoryError] = useState<string | null>(null)
   const [conversationSearch, setConversationSearch] = useState('')
   const [conversationsLoading, setConversationsLoading] = useState(false)
   const [conversationError, setConversationError] = useState<string | null>(null)
@@ -850,6 +861,54 @@ export default function Page() {
   }, [conversationSearch, session?.user.id, session?.access_token])
 
   useEffect(() => {
+    try {
+      const saved = parseGuestConversations(localStorage.getItem(GUEST_CONVERSATIONS_STORAGE_KEY))
+      setGuestConversations(saved.conversations)
+      setGuestHistoryError(saved.hasInvalidData ? 'Some saved chats were unreadable and have been skipped.' : null)
+    } catch (error) {
+      console.error('Could not load browser chat history', error)
+      setGuestHistoryError('Saved chats could not be read from this browser.')
+    } finally {
+      skipInitialGuestHistoryWriteRef.current = true
+      setGuestHistoryReady(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!guestHistoryReady || session) return
+    if (skipInitialGuestHistoryWriteRef.current) {
+      skipInitialGuestHistoryWriteRef.current = false
+      return
+    }
+    try {
+      localStorage.setItem(GUEST_CONVERSATIONS_STORAGE_KEY, serializeGuestConversations(guestConversations))
+      setGuestHistoryError(null)
+    } catch (error) {
+      console.error('Could not save browser chat history', error)
+      setGuestHistoryError('Browser storage is full or unavailable. New chats may not be saved.')
+    }
+  }, [guestConversations, guestHistoryReady, session?.user.id])
+
+  useEffect(() => {
+    if (!guestHistoryReady || session || !guestConversationId || messages.length === 0) return
+    const firstUserMessage = messages.find((message) => message.role === 'user')?.text.trim()
+    setGuestConversations((current) => {
+      const existing = current.find((conversation) => conversation.id === guestConversationId)
+      const nextConversation: GuestConversationRecord = {
+        id: guestConversationId,
+        title: existing?.title || (firstUserMessage ? firstUserMessage.slice(0, 72) : 'New chat'),
+        created_at: existing?.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        messages
+      }
+      return [
+        nextConversation,
+        ...current.filter((conversation) => conversation.id !== guestConversationId)
+      ].slice(0, MAX_GUEST_CONVERSATIONS)
+    })
+  }, [guestConversationId, guestHistoryReady, messages, session?.user.id])
+
+  useEffect(() => {
     if (!session) {
         setProjects([])
         setStudyPlans([])
@@ -899,6 +958,7 @@ export default function Page() {
     if (previousUserIdRef.current !== null && previousUserIdRef.current !== nextUserId) {
       setMessages([])
       setConversationId(null)
+      setGuestConversationId(null)
       setInput('')
       setStats(defaultStats)
     }
@@ -906,12 +966,37 @@ export default function Page() {
   }, [session?.user.id])
 
   useEffect(() => {
-    try { localStorage.setItem('lumora_mode', activeMode) } catch {}
-  }, [activeMode])
+    if (!preferencesLoaded) return
+    try {
+      localStorage.setItem('lumora_mode', activeMode)
+      localStorage.setItem('lumora_subject', subject)
+      localStorage.setItem('lumora_theme', theme)
+      document.documentElement.classList.toggle('light-theme', theme === 'light')
+      setPreferenceStorageError(null)
+    } catch (error) {
+      console.error('Could not save learning preferences', error)
+      setPreferenceStorageError('Preferences could not be saved in this browser.')
+    }
+  }, [activeMode, preferencesLoaded, subject, theme])
 
   useEffect(() => {
     if (!session?.user.id) {
-      setStats(defaultStats)
+      try {
+        const s = localStorage.getItem('lumora_stats_guest')
+        if (!s) {
+          setStats(defaultStats)
+          return
+        }
+        const savedStats = JSON.parse(s)
+        setStats({
+          ...defaultStats,
+          ...savedStats,
+          answerPreferences: { ...defaultStats.answerPreferences, ...savedStats.answerPreferences }
+        })
+      } catch (error) {
+        console.error('Could not load browser learning progress', error)
+        setStats(defaultStats)
+      }
       return
     }
     try {
@@ -925,9 +1010,6 @@ export default function Page() {
         })
       }
       else setStats(defaultStats)
-    } catch (e) {}
-    try {
-      document.documentElement.classList.toggle('light-theme', theme === 'light')
     } catch (e) {}
   }, [session?.user.id])
 
@@ -959,10 +1041,6 @@ export default function Page() {
 
     return () => { active = false }
   }, [session?.user.id, session?.access_token])
-
-  useEffect(() => {
-    try { localStorage.setItem('lumora_theme', theme); document.documentElement.classList.toggle('light-theme', theme === 'light') } catch {}
-  }, [theme])
 
   useEffect(() => {
     const previewUrl = pendingAttachment?.previewUrl
@@ -1491,6 +1569,9 @@ export default function Page() {
     }
     if (isThinking) return
 
+    if (!session && !guestConversationId) {
+      setGuestConversationId(`guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+    }
     setInput('')
     chatRequestInFlightRef.current = true
     const displayText = (options?.displayText || text || `Attachment: ${pendingAttachment?.file.name || 'uploaded file'}`).trim()
@@ -1601,9 +1682,11 @@ export default function Page() {
     setStats((previous) => {
       const next = typeof ns === 'function' ? ns(previous) : ns
       try {
-        const key = userScopedStorageKey('lumora_stats', session?.user.id)
-        if (key) localStorage.setItem(key, JSON.stringify(next))
-      } catch {}
+        const key = userScopedStorageKey('lumora_stats', session?.user.id) || 'lumora_stats_guest'
+        localStorage.setItem(key, JSON.stringify(next))
+      } catch (error) {
+        console.error('Could not save learning progress', error)
+      }
       return next
     })
   }
@@ -1662,7 +1745,10 @@ export default function Page() {
       if (storedTheme) setTheme(storedTheme)
       const storedMode = localStorage.getItem('lumora_mode')
       if (storedMode) setActiveMode(storedMode)
+      const storedSubject = localStorage.getItem('lumora_subject')
+      if (storedSubject) setSubject(storedSubject)
     } catch {}
+    setPreferencesLoaded(true)
     setNow(new Date())
     const timer = window.setInterval(() => setNow(new Date()), 60000)
     return () => window.clearInterval(timer)
@@ -1671,7 +1757,11 @@ export default function Page() {
   const activeTutor = tutorForMode(activeMode)
   const userGreeting = getTimeGreeting(now)
   const greeting = displayName ? `${userGreeting}, ${displayName}.` : `${userGreeting}. What would you like to learn?`
-  const welcomeRecommendation = buildWelcomeRecommendation(stats, conversations, adaptivePreference)
+  const conversationHistory = session ? conversations : guestConversations
+  const visibleConversations = conversationHistory.filter((conversation) =>
+    conversation.title.toLowerCase().includes(conversationSearch.trim().toLowerCase())
+  )
+  const welcomeRecommendation = buildWelcomeRecommendation(stats, conversationHistory, adaptivePreference)
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault()
@@ -1703,10 +1793,12 @@ export default function Page() {
     }
   }
 
-  function openWorkspace(view: 'chat' | 'projects' | 'plans' | 'billing') {
-    if (view !== 'chat' && !session) {
+  function openWorkspace(view: 'chat' | 'chats' | 'projects' | 'plans' | 'billing' | 'progress' | 'memory' | 'settings' | 'files') {
+    setConfirmClearBrowserChats(false)
+    const accountRequired = view === 'projects' || view === 'plans' || view === 'billing'
+    if (accountRequired && !session) {
       setWorkspaceView(view)
-      setPendingWorkspaceView(view)
+      setPendingWorkspaceView(view === 'projects' || view === 'plans' || view === 'billing' ? view : null)
       setShowAuthModal(true)
       setMobileNavOpen(false)
       return
@@ -1714,19 +1806,26 @@ export default function Page() {
     setWorkspaceView(view)
     if (view === 'chat') {
       setSelectedPlan(null)
-    } else {
+    } else if (view === 'projects' || view === 'plans' || view === 'billing') {
       setSelectedProject(null)
       setSelectedPlan(null)
       setActiveProjectContext(null)
     }
+    setWorkspaceError(null)
     setMobileNavOpen(false)
   }
 
   async function startNewChat() {
+    setConfirmClearBrowserChats(false)
     setMessages([])
     setConversationId(null)
+    setGuestConversationId(null)
     setWorkspaceView('chat')
     setWorkspaceError(null)
+    setConversationError(null)
+    setSelectedProject(null)
+    setSelectedPlan(null)
+    setActiveProjectContext(null)
     setMobileNavOpen(false)
     if (!session) return
     try {
@@ -1734,7 +1833,9 @@ export default function Page() {
       const data = await response.json()
       if (response.ok && data?.ok && Array.isArray(data.conversations)) setConversations(data.conversations)
     } catch (error) {
-      setWorkspaceError(error instanceof Error ? error.message : 'Recent conversations unavailable')
+      const message = error instanceof Error ? error.message : 'Recent conversations unavailable'
+      setConversationError(message)
+      setMessageActionError(message)
     }
   }
 
@@ -1933,6 +2034,7 @@ export default function Page() {
     ].filter(Boolean).join('\n\n')
     setMessages([])
     setConversationId(null)
+    setGuestConversationId(null)
     setWorkspaceView('chat')
     setWorkspaceError(null)
     setMessageActionError(null)
@@ -1947,11 +2049,25 @@ export default function Page() {
   }
 
   async function openConversation(conversation: Conversation) {
-    if (!session) return
+    if (!session) {
+      const saved = guestConversations.find((item) => item.id === conversation.id)
+      if (!saved) {
+        setWorkspaceError('This browser chat could not be found.')
+        return
+      }
+      setWorkspaceError(null)
+      setWorkspaceView('chat')
+      setConversationId(null)
+      setGuestConversationId(saved.id)
+      setMessages(saved.messages)
+      setMobileNavOpen(false)
+      return
+    }
     try {
       const res = await authenticatedFetch(`${API_URL!}/history?conversationId=${encodeURIComponent(conversation.id)}`, session)
       const data = await res.json()
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'Conversation unavailable')
+      setWorkspaceError(null)
       setWorkspaceView('chat')
       setConversationId(conversation.id)
       setMessages(Array.isArray(data.history) ? data.history.map((message: any, index: number) => ({ role: message.role, text: message.text, id: `h-${conversation.id}-${index}` })) : [])
@@ -1961,26 +2077,71 @@ export default function Page() {
     }
   }
 
-  async function renameConversation(conversation: Conversation) {
-    if (!session) return
-    const title = window.prompt('Rename conversation', conversation.title)
-    if (title === null) return
+  function beginRenameConversation(conversation: Conversation) {
+    setWorkspaceError(null)
+    setConfirmDeleteConversationId(null)
+    setRenamingConversationId(conversation.id)
+    setConversationRenameDraft(conversation.title)
+  }
+
+  function cancelRenameConversation() {
+    setRenamingConversationId(null)
+    setConversationRenameDraft('')
+    setWorkspaceError(null)
+  }
+
+  async function saveConversationRename(event: React.FormEvent, conversation: Conversation) {
+    event.preventDefault()
+    const title = conversationRenameDraft.trim()
+    if (!title) {
+      setWorkspaceError('Enter a non-empty title for this conversation.')
+      return
+    }
+    if (!session) {
+      setGuestConversations((items) => items.map((item) => item.id === conversation.id
+        ? { ...item, title, updated_at: new Date().toISOString() }
+        : item))
+      cancelRenameConversation()
+      return
+    }
     try {
       const res = await authenticatedFetch(`${API_URL!}/conversations/${conversation.id}`, session, { method: 'PATCH', body: JSON.stringify({ title }) })
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || 'Conversation could not be renamed')
       setConversations((items) => items.map((item) => item.id === conversation.id ? data.conversation : item))
+      cancelRenameConversation()
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Conversation could not be renamed')
     }
   }
 
+  function requestConversationDelete(conversation: Conversation) {
+    setWorkspaceError(null)
+    setRenamingConversationId(null)
+    setConversationRenameDraft('')
+    setConfirmDeleteConversationId(conversation.id)
+  }
+
+  function cancelDeleteConversation() {
+    setConfirmDeleteConversationId(null)
+    setWorkspaceError(null)
+  }
+
   async function deleteConversation(conversation: Conversation) {
-    if (!session || !window.confirm(`Delete "${conversation.title}"?`)) return
+    if (!session) {
+      setGuestConversations((items) => items.filter((item) => item.id !== conversation.id))
+      cancelDeleteConversation()
+      if (guestConversationId === conversation.id) {
+        setGuestConversationId(null)
+        setMessages([])
+      }
+      return
+    }
     try {
       const res = await authenticatedFetch(`${API_URL!}/conversations/${conversation.id}`, session, { method: 'DELETE' })
       if (!res.ok) throw new Error('Conversation could not be deleted')
       setConversations((items) => items.filter((item) => item.id !== conversation.id))
+      cancelDeleteConversation()
       if (conversationId === conversation.id) {
         setConversationId(null)
         setMessages([])
@@ -1988,6 +2149,27 @@ export default function Page() {
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : 'Conversation could not be deleted')
     }
+  }
+
+  function renderConversationActions(conversation: Conversation, variant: 'library' | 'sidebar') {
+    if (renamingConversationId === conversation.id) {
+      return <form className={`conversation-rename-form ${variant}`} onSubmit={(event) => { void saveConversationRename(event, conversation) }}>
+        <input aria-label={`New title for ${conversation.title}`} value={conversationRenameDraft} onChange={(event) => setConversationRenameDraft(event.target.value)} />
+        <button type="submit">Save</button>
+        <button type="button" onClick={cancelRenameConversation}>Cancel</button>
+      </form>
+    }
+    if (confirmDeleteConversationId === conversation.id) {
+      return <div className={`conversation-delete-confirm ${variant}`}>
+        <span>Delete this chat?</span>
+        <button type="button" onClick={() => { void deleteConversation(conversation) }}>Confirm</button>
+        <button type="button" onClick={cancelDeleteConversation}>Cancel</button>
+      </div>
+    }
+    return <div className={variant === 'library' ? 'chat-library-actions' : 'conversation-actions'}>
+      <button type="button" onClick={() => beginRenameConversation(conversation)} aria-label={`Rename ${conversation.title}`}>Rename</button>
+      <button type="button" onClick={() => requestConversationDelete(conversation)} aria-label={`Delete ${conversation.title}`}>Delete</button>
+    </div>
   }
 
   function openProject(project: Project) {
@@ -2525,6 +2707,144 @@ export default function Page() {
     </section>
   }
 
+  function clearBrowserChats() {
+    setGuestConversations([])
+    if (guestConversationId) {
+      setGuestConversationId(null)
+      setMessages([])
+    }
+    setGuestHistoryError(null)
+    setConfirmClearBrowserChats(false)
+  }
+
+  function renderChatsView() {
+    return <section className="workspace-content personal-workspace">
+      <div className="workspace-heading">
+        <div><h1>Chats</h1><p className="workspace-muted">Pick up a previous conversation or start a fresh one.</p></div>
+        <button type="button" className="primary-button" onClick={() => { void startNewChat() }}>New chat</button>
+      </div>
+      <label className="workspace-search-form">
+        <span>Search chats</span>
+        <input value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} placeholder="Search by conversation title" />
+      </label>
+      {session && conversationsLoading && <p className="workspace-muted" role="status">Loading your saved chats…</p>}
+      {session && conversationError && <p className="workspace-error" role="alert">{conversationError}</p>}
+      {!session && guestHistoryError && <p className="workspace-error" role="alert">{guestHistoryError}</p>}
+      {!conversationsLoading && !conversationError && (session || !guestHistoryError) && visibleConversations.length === 0
+        ? <div className="empty-workspace"><strong>No chats yet</strong><p>Start a conversation and it will appear here automatically.</p><button type="button" className="text-button" onClick={() => { void startNewChat() }}>Start a chat</button></div>
+        : <div className="chat-library">{visibleConversations.map((conversation) => {
+          const lastMessage = conversation.messages?.[conversation.messages.length - 1]
+          return <article className="chat-library-card" key={conversation.id}>
+            <button type="button" className="chat-library-open" onClick={() => void openConversation(conversation)}>
+              <strong>{conversation.title}</strong>
+              <span>{lastMessage?.text || 'Open this conversation'}</span>
+              <small>{formatConversationDate(conversation.updated_at)}</small>
+            </button>
+            {renderConversationActions(conversation, 'library')}
+          </article>
+        })}</div>}
+    </section>
+  }
+
+  function renderProgressView() {
+    const subjects = Object.entries(stats.subjects)
+    return <section className="workspace-content personal-workspace">
+      <div className="workspace-heading"><div><h1>Learning progress</h1><p className="workspace-muted">A snapshot of the learning activity saved on this device.</p></div><button type="button" className="primary-button" onClick={() => { void startNewChat() }}>Continue learning</button></div>
+      <div className="personal-metric-grid">
+        <article><span>Messages sent</span><strong>{stats.totalMessages}</strong></article>
+        <article><span>Tutor responses</span><strong>{stats.responses}</strong></article>
+        <article><span>Marked understood</span><strong>{stats.understood}</strong></article>
+        <article><span>Understanding rate</span><strong>{overallProgress}%</strong></article>
+      </div>
+      <section className="personal-panel">
+        <h2>Progress by subject</h2>
+        {subjects.length === 0
+          ? <p className="workspace-muted">Your subject progress will appear after you have a few learning conversations.</p>
+          : <div className="subject-progress-list">{subjects.map(([name, values]) => {
+            const percent = values.messages ? Math.round((values.understood / values.messages) * 100) : 0
+            return <div className="subject-progress-item" key={name}>
+              <div><strong>{name}</strong><span>{values.messages} responses · {percent}% understood</span></div>
+              <div className="subject-progress-track"><span style={{ width: `${percent}%` }} /></div>
+            </div>
+          })}</div>}
+      </section>
+    </section>
+  }
+
+  function renderMemoryView() {
+    const simpler = stats.answerPreferences.simpler || 0
+    const moreDetail = stats.answerPreferences.more_detail || 0
+    const totalPreferences = simpler + moreDetail
+    return <section className="workspace-content personal-workspace">
+      <div className="workspace-heading"><div><h1>Learning memory</h1><p className="workspace-muted">The answer-style signals and preferences Lumora currently uses.</p></div><button type="button" className="primary-button" onClick={() => { void startNewChat() }}>Teach Lumora</button></div>
+      <div className="personal-metric-grid memory-metric-grid">
+        <article><span>Simpler answers chosen</span><strong>{simpler}</strong></article>
+        <article><span>More detail chosen</span><strong>{moreDetail}</strong></article>
+        <article><span>Learned examples</span><strong>{adaptivePreference?.trainingExamples ?? totalPreferences}</strong></article>
+        <article><span>Current learned style</span><strong>{adaptivePreference?.style === 'simpler' ? 'Simpler' : adaptivePreference?.style === 'more_detail' ? 'More detail' : 'Not enough feedback yet'}</strong></article>
+      </div>
+      {adaptivePreferenceStatus && <p className="workspace-error" role="status">{adaptivePreferenceStatus}</p>}
+      <section className="personal-panel">
+        <h2>What this memory means</h2>
+        <p className="workspace-muted">{adaptivePreference?.style
+          ? `Lumora has enough feedback to favor ${adaptivePreference.style === 'simpler' ? 'simpler explanations' : 'more detailed explanations'} (${Math.round(adaptivePreference.confidence * 100)}% confidence).`
+          : 'Choose “Try a simpler answer” or “Try more detail” on a tutor reply. Your choices help shape future explanations.'}</p>
+        {!session && <p className="workspace-muted">Your current progress is saved in this browser. Sign in to sync learned preferences across devices.</p>}
+      </section>
+    </section>
+  }
+
+  function renderSettingsView() {
+    return <section className="workspace-content personal-workspace">
+      <div className="workspace-heading"><div><h1>Settings</h1><p className="workspace-muted">Set how Lumora looks and starts each learning session.</p></div></div>
+      <section className="personal-panel settings-panel">
+        <h2>Learning preferences</h2>
+        <div className="settings-fields">
+          <label>Appearance<select value={theme} onChange={(event) => setTheme(event.target.value)}><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label>Default tutor<select value={activeTutor} onChange={(event) => setActiveMode(modeForTutor(event.target.value as TutorName))}><option value="Nira">Nira · Balanced guidance</option><option value="Elara">Elara · Structured analysis</option><option value="Franky">Franky · Idea generation</option></select></label>
+          <label>Study subject<input value={subject} onChange={(event) => setSubject(event.target.value)} maxLength={60} placeholder="e.g. Biology" /></label>
+        </div>
+        <p className="workspace-muted">These preferences are saved automatically on this device.</p>
+        {preferenceStorageError && <p className="workspace-error" role="alert">{preferenceStorageError}</p>}
+      </section>
+      <section className="personal-panel settings-panel">
+        <h2>Account</h2>
+        {session
+          ? <><form className="settings-profile-form" onSubmit={saveProfile}>
+            <label htmlFor="settings-display-name">Display name</label>
+            <div><input id="settings-display-name" value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Your display name" maxLength={80} /><button type="submit" className="primary-button" disabled={profileSaving}>{profileSaving ? 'Saving…' : 'Save name'}</button></div>
+            {profileMessage && <p className="workspace-muted" role="status">{profileMessage}</p>}
+          </form><p className="workspace-muted">Signed in as {session.user.email || 'your account'}.</p><button type="button" className="text-button" onClick={() => void signOut()}>Sign out</button></>
+          : <><p className="workspace-muted">Sign in to sync conversations, study plans, and learning preferences across devices.</p><button type="button" className="primary-button" onClick={() => { setAuthMode('signin'); setShowAuthModal(true) }}>Sign in</button></>}
+      </section>
+      <section className="personal-panel settings-panel">
+        <h2>Browser data</h2>
+        <p className="workspace-muted">Guest conversations are stored only in this browser. You can remove them here at any time.</p>
+        {confirmClearBrowserChats
+          ? <div className="conversation-delete-confirm settings-clear-confirm"><span>Clear all saved chats from this browser?</span><button type="button" className="danger-text-button" onClick={clearBrowserChats}>Clear</button><button type="button" onClick={() => setConfirmClearBrowserChats(false)}>Cancel</button></div>
+          : <button type="button" className="text-button danger-text-button" onClick={() => setConfirmClearBrowserChats(true)} disabled={guestConversations.length === 0}>Clear browser chats</button>}
+      </section>
+    </section>
+  }
+
+  function renderFilesView() {
+    return <section className="workspace-content personal-workspace">
+      <div className="workspace-heading"><div><h1>Files</h1><p className="workspace-muted">Attach a document or image to your next conversation.</p></div></div>
+      <section className="personal-panel file-picker-panel">
+        <input ref={documentInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
+        <div className="file-picker-mark" aria-hidden="true">+</div>
+        <h2>{pendingAttachment ? 'Ready to attach' : 'Choose a learning file'}</h2>
+        <p className="workspace-muted">Supported formats: images, PDF, text, and DOCX. Maximum size: 15 MB. The file is sent when you submit your message.</p>
+        {attachmentError && <p className="workspace-error" role="alert">{attachmentError}</p>}
+        {pendingAttachment && renderAttachmentPreview('chat')}
+        <div className="file-picker-actions">
+          <button type="button" className="primary-button" onClick={() => documentInputRef.current?.click()}>{pendingAttachment ? 'Choose another file' : 'Browse files'}</button>
+          {pendingAttachment && <button type="button" className="text-button" onClick={() => { setWorkspaceView('chat'); setMobileNavOpen(false) }}>Continue to chat</button>}
+        </div>
+      </section>
+    </section>
+  }
+
   return (
     <div className="workspace-shell">
       <Suspense fallback={null}>
@@ -2543,27 +2863,25 @@ export default function Page() {
           <input type="text" placeholder="Search conversations" value={conversationSearch} onChange={(event) => setConversationSearch(event.target.value)} />
         </div>
 
-        {session && <div className="conversation-history" aria-label="Recent conversations">
-          {conversationsLoading && <p className="conversation-status">Loading conversations...</p>}
-          {!conversationsLoading && conversationError && <p className="conversation-status conversation-status-error">{conversationError}</p>}
-          {!conversationsLoading && !conversationError && conversations.length === 0 && <p className="conversation-status">No saved conversations yet.</p>}
-          {!conversationsLoading && !conversationError && conversations.map((conversation) => (
+        {(session || guestHistoryReady) && <div className="conversation-history" aria-label="Recent conversations">
+          {session && conversationsLoading && <p className="conversation-status">Loading conversations...</p>}
+          {session && !conversationsLoading && conversationError && <p className="conversation-status conversation-status-error">{conversationError}</p>}
+          {!session && guestHistoryError && <p className="conversation-status conversation-status-error" role="status">{guestHistoryError}</p>}
+          {(!session || !conversationsLoading) && !conversationError && (session || !guestHistoryError) && visibleConversations.length === 0 && <p className="conversation-status">No saved conversations yet.</p>}
+          {(!session || !conversationsLoading) && !conversationError && visibleConversations.map((conversation) => (
             <div key={conversation.id} className="conversation-history-item">
               <button type="button" className="conversation-item" onClick={() => openConversation(conversation)}>
                 <strong>{conversation.title}</strong><small>{formatConversationDate(conversation.updated_at)}</small>
               </button>
-              <div className="conversation-actions">
-                <button type="button" onClick={() => renameConversation(conversation)} aria-label={`Rename ${conversation.title}`}>Rename</button>
-                <button type="button" onClick={() => deleteConversation(conversation)} aria-label={`Delete ${conversation.title}`}>Delete</button>
-              </div>
+              {renderConversationActions(conversation, 'sidebar')}
             </div>
           ))}
         </div>}
 
         <nav className="workspace-nav" aria-label="Workspace">
           <div className="nav-section-label">Workspace</div>
-          <button type="button" className="nav-item nav-icon-item" onClick={() => openWorkspace('chat')}><Icon name="home" /> <span>Home</span></button>
-          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'chat' ? 'active' : ''}`} onClick={() => openWorkspace('chat')}><Icon name="chat" /> <span>Chats</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'chat' && messages.length === 0 ? 'active' : ''}`} onClick={() => { void startNewChat() }}><Icon name="home" /> <span>Home</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'chats' || workspaceView === 'chat' && messages.length > 0 ? 'active' : ''}`} onClick={() => openWorkspace('chats')}><Icon name="chat" /> <span>Chats</span></button>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'projects' ? 'active' : ''}`} onClick={() => openWorkspace('projects')}><Icon name="folder" /> <span>Projects</span></button>
           <div className="nav-section-label">Learning</div>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'plans' ? 'active' : ''}`} onClick={() => openWorkspace('plans')}><Icon name="book" /> <span>Study Plans</span></button>
@@ -2574,12 +2892,12 @@ export default function Page() {
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'youtube' ? 'active' : ''}`} onClick={() => { setWorkspaceView('youtube'); setMobileNavOpen(false) }}><Icon name="book" /> <span>YouTube</span></button>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'articles' ? 'active' : ''}`} onClick={() => { setWorkspaceView('articles'); setMobileNavOpen(false) }}><Icon name="book" /> <span>Articles</span></button>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'resources' ? 'active' : ''}`} onClick={() => { setWorkspaceView('resources'); setMobileNavOpen(false) }}><Icon name="folder" /> <span>Saved Resources</span></button>
-          <button type="button" className="nav-item nav-icon-item" onClick={() => { setWorkspaceView('homework'); setMobileNavOpen(false) }}><Icon name="folder" /> <span>Files</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'files' ? 'active' : ''}`} onClick={() => openWorkspace('files')}><Icon name="folder" /> <span>Files</span></button>
           <div className="nav-section-label">Personal</div>
-          <button className="nav-item nav-icon-item" onClick={() => setShowStats(true)}><Icon name="home" /> <span>Progress</span></button>
-          <button className="nav-item nav-icon-item" onClick={() => setShowStats(true)}><Icon name="user" /> <span>Memory</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'progress' ? 'active' : ''}`} onClick={() => openWorkspace('progress')}><Icon name="home" /> <span>Progress</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'memory' ? 'active' : ''}`} onClick={() => openWorkspace('memory')}><Icon name="user" /> <span>Memory</span></button>
           <div className="nav-section-label">Account</div>
-          <button className="nav-item nav-icon-item" onClick={() => setShowStats(true)}><Icon name="settings" /> <span>Settings</span></button>
+          <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'settings' ? 'active' : ''}`} onClick={() => openWorkspace('settings')}><Icon name="settings" /> <span>Settings</span></button>
           <button type="button" className={`nav-item nav-icon-item ${workspaceView === 'billing' ? 'active' : ''}`} onClick={() => openWorkspace('billing')}><Icon name="settings" /> <span>Billing</span></button>
           {session && <button className="nav-item nav-icon-item" onClick={() => signOut()}><Icon name="logout" /> <span>Log out</span></button>}
         </nav>
@@ -2595,13 +2913,33 @@ export default function Page() {
             <>
               <div className="user-avatar">G</div>
               <span>Guest</span>
+              <button type="button" className="sidebar-signin" onClick={() => { setAuthMode('signin'); setShowAuthModal(true); setMobileNavOpen(false) }}>Sign in</button>
             </>
           )}
         </div>
       </aside>
       {mobileNavOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
       <main className="main" style={{ width: '100%' }}>
-        {workspaceView !== 'chat' ? <div className="workspace-panel-shell"><button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"> <Icon name="arrow-left" /> <span>Back to chat</span></button>{workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}{workspaceView === 'projects' ? renderProjectView() : workspaceView === 'plans' ? renderPlanView() : workspaceView === 'billing' ? renderBillingView() : workspaceView === 'homework' ? renderHomeworkView() : workspaceView === 'practice' ? renderPracticeView() : workspaceView === 'simulations' ? renderExperimentRegistryView() : workspaceView === 'resources' ? renderResourcesView() : workspaceView === 'articles' ? <ArticlesWorkspace apiUrl={API_URL!} session={session} onRequireAuth={() => { setAuthMode('signin'); setShowAuthModal(true) }} /> : renderYouTubeView()}</div> : <div className={`chat-container${activeTutor === 'Franky' ? ' franky-chat' : ''}`} style={{ width: '100%' }}>
+        {workspaceView !== 'chat' ? (
+          <div className="workspace-panel-shell">
+            <button type="button" className="mobile-workspace-back" onClick={() => setWorkspaceView('chat')} aria-label="Back to chat"><Icon name="arrow-left" /><span>Back to chat</span></button>
+            {workspaceError && <div className="workspace-error" role="alert">{workspaceError}</div>}
+            {workspaceView === 'chats' ? renderChatsView()
+              : workspaceView === 'projects' ? renderProjectView()
+                : workspaceView === 'plans' ? renderPlanView()
+                  : workspaceView === 'billing' ? renderBillingView()
+                    : workspaceView === 'homework' ? renderHomeworkView()
+                      : workspaceView === 'practice' ? renderPracticeView()
+                        : workspaceView === 'simulations' ? renderExperimentRegistryView()
+                          : workspaceView === 'resources' ? renderResourcesView()
+                            : workspaceView === 'articles' ? <ArticlesWorkspace apiUrl={API_URL!} session={session} onRequireAuth={() => { setAuthMode('signin'); setShowAuthModal(true) }} />
+                              : workspaceView === 'progress' ? renderProgressView()
+                                : workspaceView === 'memory' ? renderMemoryView()
+                                  : workspaceView === 'settings' ? renderSettingsView()
+                                    : workspaceView === 'files' ? renderFilesView()
+                                      : renderYouTubeView()}
+          </div>
+        ) : <div className={`chat-container${activeTutor === 'Franky' ? ' franky-chat' : ''}`} style={{ width: '100%' }}>
           <div className="chat-area">
             <div className="chat-header">
               <div className="chat-header-left">
@@ -2792,37 +3130,6 @@ export default function Page() {
               )}
             </div>
           </div>
-          {showStats && (
-            <aside className="stats-panel" role="region" aria-label="Learning statistics">
-              {session && <form className="workspace-form" onSubmit={saveProfile}>
-                <h4>Account</h4>
-                <label className="small" htmlFor="display-name">Display name</label>
-                <input id="display-name" value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Your display name" maxLength={80} />
-                <button className="send-btn" type="submit" disabled={profileSaving}>{profileSaving ? 'Saving...' : 'Save profile'}</button>
-                {profileMessage && <div className="muted" role="status">{profileMessage}</div>}
-              </form>}
-              <h4>Learning Dashboard</h4>
-              <div className="stat-row"><div>Total messages</div><div>{stats.totalMessages}</div></div>
-              <div className="stat-row"><div>Responses</div><div>{stats.responses}</div></div>
-              <div className="stat-row"><div>Understood</div><div>{stats.understood}</div></div>
-              <div style={{ marginTop: 12 }}>
-                <strong>By Subject</strong>
-                <div className="stat-subject">
-                  {Object.keys((stats.subjects as any) || {}).length === 0 && <div className="muted">No data yet</div>}
-                  {Object.keys((stats.subjects as any) || {}).map((sub) => {
-                    const s = (stats.subjects as any)[sub]
-                    const pct = s && s.messages ? Math.round(((s.understood || 0) / s.messages) * 100) : 0
-                    return (
-                      <div key={sub} style={{ marginTop: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><div>{sub}</div><div>{pct}%</div></div>
-                        <div className="subject-bar"><div className="subject-fill" style={{ width: `${pct}%` }} /></div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </aside>
-          )}
         </div>}
       </main>
       {showProjectEditForm && <div className="modal-backdrop" role="presentation" onMouseDown={() => setShowProjectEditForm(false)}><form className="auth-modal workspace-form" onSubmit={saveProjectEdit} onMouseDown={(event) => event.stopPropagation()}><button type="button" className="modal-close" onClick={() => setShowProjectEditForm(false)} aria-label="Close">×</button><h2>Edit project</h2><label>Project name<input value={projectEditTitle} onChange={(event) => setProjectEditTitle(event.target.value)} required /></label><label>Subject<input value={projectEditSubject} onChange={(event) => setProjectEditSubject(event.target.value)} required /></label><label>Goal<textarea value={projectEditGoal} onChange={(event) => setProjectEditGoal(event.target.value)} required /></label><label>Details<textarea value={projectEditDescription} onChange={(event) => setProjectEditDescription(event.target.value)} /></label><div className="form-two-column"><label>Deadline<input type="date" value={projectEditDeadline} onChange={(event) => setProjectEditDeadline(event.target.value)} /></label><label>Status<select value={projectEditStatus} onChange={(event) => setProjectEditStatus(event.target.value)}><option value="active">Active</option><option value="completed">Completed</option></select></label></div><label>Progress (%)<input type="number" min="0" max="100" value={projectEditProgress} onChange={(event) => setProjectEditProgress(event.target.value)} /></label><button className="send-btn" type="submit" disabled={projectEditLoading}>{projectEditLoading ? 'Saving…' : 'Save project'}</button></form></div>}
