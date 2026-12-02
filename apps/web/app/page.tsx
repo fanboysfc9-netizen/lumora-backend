@@ -2718,52 +2718,67 @@ export default function Page() {
             <div className={`chat-input${activeTutor === 'Franky' ? ' franky-composer' : ''}`}>
               {renderAttachmentPreview('chat')}
               {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
-              <div className="attachment-picker">
-                <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add attachment" aria-expanded={attachmentMenuOpen}><Icon name="paperclip" /></button>
-                {attachmentMenuOpen && <div className="attachment-menu" role="menu"><button type="button" onClick={() => cameraInputRef.current?.click()} role="menuitem">Take photo</button><button type="button" onClick={() => imageInputRef.current?.click()} role="menuitem">Choose image</button><button type="button" onClick={() => documentInputRef.current?.click()} role="menuitem">Upload file</button></div>}
-                <input ref={cameraInputRef} className="sr-only" type="file" accept="image/*" capture="environment" onChange={handleAttachmentInput} />
-                <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
-                <input ref={documentInputRef} className="sr-only" type="file" accept="application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
-              </div>
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Cognita anything..."
-                className="chat-input-field"
-                rows={1}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
-              />
-
-              <div className="mic-wrapper">
-                <button
-                  className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
-                  onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
-                  title={micState === 'listening' ? (voiceConversationEnabled ? 'Send this voice turn' : 'Stop recording') : 'Start voice input'}
-                  aria-pressed={micState === 'listening'}
-                >
-                  <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
-                </button>
-
-                <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
-                  {Array.from({ length: 16 }).map((_, i) => (
-                    <span key={i} className="bar" />
-                  ))}
+              <div className="composer-main">
+                <div className="composer-field-shell">
+                  <textarea
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder={activeTutor === 'Franky' ? 'What idea should we explore?' : 'Ask Cognita anything...'}
+                    className="chat-input-field"
+                    rows={1}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
+                  />
                 </div>
+                <div className="composer-toolbar">
+                  <div className="composer-tools">
+                    <div className="attachment-picker">
+                      <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add attachment" aria-expanded={attachmentMenuOpen}><Icon name="paperclip" /></button>
+                      {attachmentMenuOpen && <div className="attachment-menu" role="menu"><button type="button" onClick={() => cameraInputRef.current?.click()} role="menuitem">Take photo</button><button type="button" onClick={() => imageInputRef.current?.click()} role="menuitem">Choose image</button><button type="button" onClick={() => documentInputRef.current?.click()} role="menuitem">Upload file</button></div>}
+                      <input ref={cameraInputRef} className="sr-only" type="file" accept="image/*" capture="environment" onChange={handleAttachmentInput} />
+                      <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
+                      <input ref={documentInputRef} className="sr-only" type="file" accept="application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
+                    </div>
+                    <div className="mic-wrapper">
+                      <button
+                        className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
+                        onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
+                        title={micState === 'listening' ? (voiceConversationEnabled ? 'Send this voice turn' : 'Stop recording') : 'Start voice input'}
+                        aria-label={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
+                        aria-pressed={micState === 'listening'}
+                      >
+                        <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
+                      </button>
 
-                <div className="mic-status" aria-live="polite">
-                  {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
+                      <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
+                        {Array.from({ length: 16 }).map((_, i) => (
+                          <span key={i} className="bar" />
+                        ))}
+                      </div>
+
+                      <div className="mic-status" aria-live="polite">
+                        {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`voice-conversation-toggle ${voiceConversationEnabled ? 'active' : ''}`}
+                      onClick={toggleVoiceConversation}
+                      aria-pressed={voiceConversationEnabled}
+                      title={voiceConversationEnabled ? 'Turn off hands-free voice conversation' : 'Start hands-free voice conversation'}
+                    >
+                      {voiceConversationEnabled ? 'Voice chat on' : 'Voice chat'}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => handleSend()}
+                    disabled={isThinking || (!input.trim() && !pendingAttachment)}
+                    className={`send-btn ${isThinking ? '' : 'pulse'}`}
+                    aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
+                  >
+                    {isThinking ? (pendingAttachment ? 'Analyzing...' : 'Sending...') : 'Send'}
+                  </button>
                 </div>
               </div>
-
-              <button
-                type="button"
-                className={`voice-conversation-toggle ${voiceConversationEnabled ? 'active' : ''}`}
-                onClick={toggleVoiceConversation}
-                aria-pressed={voiceConversationEnabled}
-                title={voiceConversationEnabled ? 'Turn off hands-free voice conversation' : 'Start hands-free voice conversation'}
-              >
-                {voiceConversationEnabled ? 'Voice chat on' : 'Voice chat'}
-              </button>
               {(voiceConversationEnabled || micError) && (
                 <div className={`voice-conversation-status${micError ? ' error' : ''}`} role={micError ? 'alert' : 'status'}>
                   {micError || (micState === 'listening'
@@ -2775,15 +2790,6 @@ export default function Page() {
                       : 'Voice conversation is ready.')}
                 </div>
               )}
-
-              <button
-                onClick={() => handleSend()}
-                disabled={isThinking || (!input.trim() && !pendingAttachment)}
-                className={`send-btn ${isThinking ? '' : 'pulse'}`}
-                aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
-              >
-                {isThinking ? (pendingAttachment ? 'Analyzing...' : 'Sending...') : 'Send'}
-              </button>
             </div>
           </div>
           {showStats && (
