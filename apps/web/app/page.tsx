@@ -2826,6 +2826,8 @@ export default function Page() {
     setExperimentReadouts([])
     setExperimentResetSignal((value) => value + 1)
     setSimulationPlaying(false)
+    setWorkspaceView('simulations')
+    setMobileNavOpen(false)
   }
 
   function renderExperimentRegistryView() {
