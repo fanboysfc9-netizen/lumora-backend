@@ -27,13 +27,14 @@ function completion(text: string) {
 }
 
 test('image review blocks explicit material before vision analysis is called', async () => {
-  const groq = fakeGroq(async () => completion('BLOCK'))
+  const groq = fakeGroq(async () => completion('{"decision":"BLOCK"}'))
   const service = new GroqService({ groqApiKey: 'test-key', groqClient: groq.client })
   const result = await service.createVisionCompletion('data:image/png;base64,AAAA', 'Explain this')
   assert.equal(result.success, false)
   assert.equal(result.safetyBlocked, true)
   assert.equal(groq.requests.length, 1)
-  assert.equal(groq.requests[0].model, 'meta-llama/llama-guard-4-12b')
+  assert.equal(groq.requests[0].model, 'qwen/qwen3.8-27b')
+  assert.deepEqual(groq.requests[0].response_format, { type: 'json_object' })
   assert.ok(groq.requests[0].messages[1].content.some((part: any) => part.type === 'image_url'))
 })
 
@@ -41,7 +42,7 @@ test('image review permits educational images only after an explicit safe verdic
   let requests = 0
   const groq = fakeGroq(async () => {
     requests += 1
-    return completion(requests === 1 ? 'SAFE' : 'A labelled diagram.')
+    return completion(requests === 1 ? '{"decision":"SAFE"}' : 'A labelled diagram.')
   })
   const service = new GroqService({ groqApiKey: 'test-key', groqClient: groq.client })
   const result = await service.createVisionCompletion('data:image/png;base64,AAAA', 'Explain this')
@@ -55,9 +56,17 @@ test('safety review fails closed when credentials or an unambiguous verdict are 
   assert.equal(await noCredentials.reviewImageSafety('data:image/png;base64,AAAA'), 'unavailable')
   const uncertain = new GroqService({
     groqApiKey: 'test-key',
-    groqClient: fakeGroq(async () => completion('I think this is probably okay.')).client
+    groqClient: fakeGroq(async () => completion('{"decision":"UNCLEAR"}')).client
   })
   assert.equal(await uncertain.reviewTextSafety('neutral educational text'), 'unavailable')
+})
+
+test('text reviews use the documented moderation model and fail closed on blocked content', async () => {
+  const groq = fakeGroq(async () => completion('{"decision":"BLOCK"}'))
+  const service = new GroqService({ groqApiKey: 'test-key', groqClient: groq.client })
+  assert.equal(await service.reviewTextSafety('explicit content'), 'block')
+  assert.equal(groq.requests[0].model, 'openai/gpt-oss-safeguard-20b')
+  assert.deepEqual(groq.requests[0].response_format, { type: 'json_object' })
 })
 
 test('article safety reviews full text in bounded chunks and stops at the first blocked section', async () => {
