@@ -37,6 +37,21 @@ export function run() {
   assert(!insufficientObservations.includes('topic_mastery_signal'), 'Missing data must not imply mastery')
   assert(insufficientDecision.difficultyLevel === 'steady', 'Missing data must use neutral difficulty')
   assert(!insufficientDecision.practiceNeeded, 'Missing data must not invent a practice need')
+  assert(insufficientDecision.version === '5.6-pro', 'NALE decisions should identify their deployed version')
+  assert(insufficientDecision.confidence >= 0 && insufficientDecision.confidence <= 1, 'NALE confidence must be bounded')
+
+  const learnedPreference = decideNale(insufficient, updateAdaptiveVortex(insufficient, now), {
+    style: 'simpler',
+    confidence: 0.8,
+    samples: 5
+  })
+  assert(learnedPreference.explanationDepth === 'brief', 'A sufficiently supported learner preference should shape explanation depth')
+  const weakPreference = decideNale(insufficient, updateAdaptiveVortex(insufficient, now), {
+    style: 'more_detail',
+    confidence: 0.95,
+    samples: 2
+  })
+  assert(weakPreference.explanationDepth === 'standard', 'Sparse feedback must not overrule the evidence-neutral default')
 
   const confused = buildAdaptiveLearningSignal({
     topic: 'Functions', behavior: { repeatedConfusionCount: 2, recentFollowUps: 2, recentQuestionRatio: 1, avgMessageLength: 40, confusionDelta: 0.3, engagementDelta: 0, boredomSignal: 0, quickUnderstandingSignal: 0 }

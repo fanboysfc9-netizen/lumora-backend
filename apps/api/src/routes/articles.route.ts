@@ -3,6 +3,8 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import authenticateSupabaseRequest from '../middleware/supabase-auth.middleware'
 import { getWikipediaArticle, searchWikipedia } from '../services/articles.service'
 import { answerArticleQuestion, generateArticleInsights } from '../services/article-ai.service'
+import groqService from '../services/groq.service'
+import { reviewArticle, reviewArticleSearchResults } from '../services/article-safety.service'
 
 const router = Router()
 
@@ -23,6 +25,9 @@ function safeErrorStatus(error: any) {
 router.get('/search', async (req: Request, res: Response) => {
   try {
     const articles = await searchWikipedia(req.query.q)
+    const safety = await reviewArticleSearchResults(articles, (text) => groqService.reviewTextSafety(text))
+    if (safety === 'block') return res.status(451).json({ ok: false, error: 'These results are not available in the learning library.' })
+    if (safety === 'unavailable') return res.status(503).json({ ok: false, error: 'Article safety checks are temporarily unavailable.' })
     return res.json({ ok: true, articles })
   } catch (error: any) {
     console.error('[articles] search failed', error?.message || error)
@@ -33,6 +38,9 @@ router.get('/search', async (req: Request, res: Response) => {
 router.get('/article/:title', async (req: Request, res: Response) => {
   try {
     const article = await getWikipediaArticle(req.params.title)
+    const safety = await reviewArticle(article, (text) => groqService.reviewTextSafety(text))
+    if (safety === 'block') return res.status(451).json({ ok: false, error: 'This article is not available in the learning library.' })
+    if (safety === 'unavailable') return res.status(503).json({ ok: false, error: 'Article safety checks are temporarily unavailable.' })
     return res.json({ ok: true, article })
   } catch (error: any) {
     console.error('[articles] article retrieval failed', error?.message || error)
@@ -43,6 +51,9 @@ router.get('/article/:title', async (req: Request, res: Response) => {
 router.post('/article/:title/insights', authenticateSupabaseRequest, async (req: Request, res: Response) => {
   try {
     const article = await getWikipediaArticle(req.params.title)
+    const safety = await reviewArticle(article, (text) => groqService.reviewTextSafety(text))
+    if (safety === 'block') return res.status(451).json({ ok: false, error: 'This article is not available in the learning library.' })
+    if (safety === 'unavailable') return res.status(503).json({ ok: false, error: 'Article safety checks are temporarily unavailable.' })
     const insights = await generateArticleInsights(article)
     return res.json({ ok: true, insights })
   } catch (error: any) {
@@ -56,6 +67,12 @@ router.post('/article/:title/ask', authenticateSupabaseRequest, async (req: Requ
   if (!question) return res.status(400).json({ ok: false, error: 'Enter a question about this article.' })
   try {
     const article = await getWikipediaArticle(req.params.title)
+    const [articleSafety, questionSafety] = await Promise.all([
+      reviewArticle(article, (text) => groqService.reviewTextSafety(text)),
+      groqService.reviewTextSafety(question)
+    ])
+    if (articleSafety === 'block' || questionSafety === 'block') return res.status(451).json({ ok: false, error: 'This request is not available in the learning library.' })
+    if (articleSafety === 'unavailable' || questionSafety === 'unavailable') return res.status(503).json({ ok: false, error: 'Article safety checks are temporarily unavailable.' })
     const answer = await answerArticleQuestion(article, question)
     return res.json({ ok: true, answer, sourceUrl: article.sourceUrl })
   } catch (error: any) {

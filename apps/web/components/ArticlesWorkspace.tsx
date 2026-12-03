@@ -25,7 +25,7 @@ function libraryItemToSearchItem(item: ArticleLibraryItem): ArticleSearchItem {
     title: item.title,
     description: item.description,
     excerpt: item.summary || item.description,
-    thumbnailUrl: item.thumbnail_url,
+    thumbnailUrl: null,
     sourceUrl: item.source_url
   }
 }
@@ -226,9 +226,7 @@ export default function ArticlesWorkspace({ apiUrl, session, onRequireAuth }: Pr
   function renderArticleCard(article: ArticleSearchItem, date?: string) {
     return (
       <button className="article-card" type="button" key={`${article.key}-${date || ''}`} onClick={() => void openArticle(article.title)}>
-        {article.thumbnailUrl
-          ? <img className="article-card-image" src={article.thumbnailUrl} alt="" loading="lazy" />
-          : <span className="article-card-placeholder" aria-hidden="true">L</span>}
+        <span className="article-card-placeholder" aria-hidden="true">L</span>
         <span className="article-card-copy">
           <strong>{article.title}</strong>
           {article.description && <span className="article-card-description">{article.description}</span>}
@@ -278,12 +276,6 @@ export default function ArticlesWorkspace({ apiUrl, session, onRequireAuth }: Pr
                 {!session && <button type="button" className="text-button" onClick={onRequireAuth}>Sign in to save</button>}
                 {articleNotice && <span className="article-notice" role="status">{articleNotice}</span>}
               </div>
-              {activeArticle.thumbnailUrl && <figure className="article-feature-image">
-                <img src={activeArticle.thumbnailUrl} alt={`Featured image for ${activeArticle.title}`} />
-                <figcaption>
-                  Image from Wikimedia. <a href={activeArticle.imageSourceUrl || activeArticle.sourceUrl} target="_blank" rel="noreferrer">View image attribution and license</a>
-                </figcaption>
-              </figure>}
             </header>
 
             <div className="article-reading-layout">

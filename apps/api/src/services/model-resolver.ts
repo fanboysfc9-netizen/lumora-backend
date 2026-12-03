@@ -11,14 +11,14 @@ export type ModelResolution = {
 const MODEL_DEFAULTS: Record<LumoraModel, string> = {
   nira: 'qwen/qwen3.8-27b',
   elara: 'openai/gpt-oss-120b',
-  solara: 'gemini-3.6-flash',
+  solara: 'openai/gpt-oss-120b',
   lumorax: 'openai/gpt-oss-120b'
 }
 
 const MODEL_ENV_KEYS: Record<LumoraModel, string> = {
   nira: 'LUMORA_NIRA_MODEL',
   elara: 'LUMORA_ELARA_MODEL',
-  solara: 'LUMORA_SOLARA_MODEL',
+  solara: 'LUMORA_ELARA_MODEL',
   lumorax: 'LUMORA_LUMORAX_MODEL'
 }
 
@@ -58,13 +58,13 @@ export function resolveLumoraModel(identity: string = 'nira'): ModelResolution {
   }
 
   const selectedIdentity = normalized as LumoraModel
-  const provider: ModelProvider = selectedIdentity === 'solara' ? 'gemini' : 'groq'
+  const provider: ModelProvider = 'groq'
   const fallbackModel = configuredFallbackModel()
   return {
     identity: selectedIdentity,
     provider,
     model: configuredModel(selectedIdentity),
-    fallback: provider === 'gemini' || fallbackModel !== configuredModel(selectedIdentity)
+    fallback: fallbackModel !== configuredModel(selectedIdentity)
       ? { provider: 'groq', model: fallbackModel }
       : null
   }

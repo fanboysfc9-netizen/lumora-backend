@@ -48,9 +48,9 @@ const contextMessages = [
   { role: 'user' as const, content: 'Continue from our conversation.' }
 ]
 
-test('Franky uses Gemini with the Lumora system instruction and reports safe model metadata', async () => {
-  const gemini = fakeGemini(async () => ({ text: 'Gemini response.' }))
-  const groq = fakeGroq(async () => completion('Groq fallback should not run.'))
+test('Franky shares Elara GPT-OSS-120B through Groq and preserves Franky identity', async () => {
+  const gemini = fakeGemini(async () => ({ text: 'Gemini must not run.' }))
+  const groq = fakeGroq(async () => completion('Franky response.'))
   const service = new GroqService({
     geminiApiKey: 'test-gemini-secret',
     geminiClient: gemini.client,
@@ -61,24 +61,27 @@ test('Franky uses Gemini with the Lumora system instruction and reports safe mod
   const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
 
   assert.equal(result.success, true)
-  assert.equal(result.text, 'Gemini response.')
+  assert.equal(result.text, 'Franky response.')
   assert.equal(result.identity, 'solara')
-  assert.equal(result.providerUsed, 'gemini')
-  assert.equal(result.modelUsed, 'gemini-3.6-flash')
+  assert.equal(result.providerUsed, 'groq')
+  assert.equal(result.modelUsed, 'openai/gpt-oss-120b')
   assert.equal(result.fallbackUsed, false)
-  assert.ok(gemini.requests[0].config.systemInstruction.includes(systemMessage))
-  assert.match(gemini.requests[0].config.systemInstruction, /You are Franky/)
-  assert.match(gemini.requests[0].config.systemInstruction, /powered by Google Gemini/)
-  assert.deepEqual(gemini.requests[0].contents.map((message: any) => message.role), ['user', 'model', 'user'])
-  assert.equal(groq.requests.length, 0)
+  assert.ok(groq.requests[0].messages[0].content.includes(systemMessage))
+  assert.match(groq.requests[0].messages[0].content, /You are Franky/)
+  assert.match(groq.requests[0].messages[0].content, /powered by Groq/)
+  assert.deepEqual(groq.requests[0].messages.slice(1), contextMessages.slice(1))
+  assert.equal(gemini.requests.length, 0)
   assert.equal(JSON.stringify(result).includes('test-gemini-secret'), false)
 })
 
-test('Franky falls back once on a Gemini timeout and preserves conversation context', async () => {
-  const gemini = fakeGemini(async () => {
-    throw Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' })
+test('Franky falls back once on a Groq timeout and preserves conversation context', async () => {
+  let attempts = 0
+  const gemini = fakeGemini(async () => ({ text: 'Gemini must not run.' }))
+  const groq = fakeGroq(async () => {
+    attempts += 1
+    if (attempts === 1) throw Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' })
+    return completion('Fallback response.')
   })
-  const groq = fakeGroq(async () => completion('Fallback response.'))
   const service = new GroqService({
     geminiApiKey: 'gemini-secret',
     geminiClient: gemini.client,
@@ -92,18 +95,23 @@ test('Franky falls back once on a Gemini timeout and preserves conversation cont
   assert.equal(result.providerUsed, 'groq')
   assert.equal(result.modelUsed, 'openai/gpt-oss-20b')
   assert.equal(result.fallbackUsed, true)
-  assert.equal(groq.requests.length, 1)
+  assert.equal(groq.requests.length, 2)
+  assert.equal(groq.requests[0].model, 'openai/gpt-oss-120b')
+  assert.equal(groq.requests[1].model, 'openai/gpt-oss-20b')
   assert.ok(groq.requests[0].messages[0].content.includes(systemMessage))
   assert.match(groq.requests[0].messages[0].content, /You are Franky/)
   assert.match(groq.requests[0].messages[0].content, /powered by Groq/)
   assert.deepEqual(groq.requests[0].messages.slice(1), contextMessages.slice(1))
 })
 
-test('Franky falls back once on a Gemini rate limit', async () => {
-  const gemini = fakeGemini(async () => {
-    throw Object.assign(new Error('rate limited'), { status: 429 })
+test('Franky falls back once on a Groq rate limit', async () => {
+  let attempts = 0
+  const gemini = fakeGemini(async () => ({ text: 'Gemini must not run.' }))
+  const groq = fakeGroq(async () => {
+    attempts += 1
+    if (attempts === 1) throw Object.assign(new Error('rate limited'), { status: 429 })
+    return completion('Fallback response.')
   })
-  const groq = fakeGroq(async () => completion('Fallback response.'))
   const service = new GroqService({
     geminiApiKey: 'gemini-secret',
     geminiClient: gemini.client,
@@ -113,26 +121,30 @@ test('Franky falls back once on a Gemini rate limit', async () => {
 
   const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
   assert.equal(result.success, true)
-  assert.equal(groq.requests.length, 1)
+  assert.equal(groq.requests.length, 2)
+  assert.equal(groq.requests[1].model, 'openai/gpt-oss-20b')
   assert.equal(result.fallbackUsed, true)
 })
 
-test('Franky uses Groq when the Gemini key is missing', async () => {
-  const groq = fakeGroq(async () => completion('Fallback without Gemini credentials.'))
-  const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
+test('Franky uses the shared Groq model without Gemini credentials', async () => {
+  const gemini = fakeGemini(async () => ({ text: 'Gemini must not run.' }))
+  const groq = fakeGroq(async () => completion('Franky response.'))
+  const service = new GroqService({ geminiApiKey: 'gemini-secret', geminiClient: gemini.client, groqApiKey: 'groq-secret', groqClient: groq.client })
 
   const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
   assert.equal(result.success, true)
   assert.equal(result.providerUsed, 'groq')
-  assert.equal(result.fallbackUsed, true)
+  assert.equal(result.modelUsed, 'openai/gpt-oss-120b')
+  assert.equal(result.fallbackUsed, false)
   assert.equal(groq.requests.length, 1)
+  assert.equal(gemini.requests.length, 0)
 })
 
-test('both providers failing returns a safe failure without retrying either provider', async () => {
-  const gemini = fakeGemini(async () => {
-    throw Object.assign(new Error('upstream unavailable'), { status: 503 })
-  })
+test('Franky provider failure returns safe failure after the single Groq fallback', async () => {
+  const gemini = fakeGemini(async () => ({ text: 'Gemini must not run.' }))
+  let attempts = 0
   const groq = fakeGroq(async () => {
+    attempts += 1
     throw Object.assign(new Error('upstream unavailable'), { status: 503 })
   })
   const service = new GroqService({
@@ -144,52 +156,26 @@ test('both providers failing returns a safe failure without retrying either prov
 
   const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
   assert.equal(result.success, false)
-  assert.equal(gemini.requests.length, 1)
-  assert.equal(groq.requests.length, 1)
+  assert.equal(gemini.requests.length, 0)
+  assert.equal(groq.requests.length, 2)
   assert.equal(JSON.stringify(result).includes('secret'), false)
 })
 
-test('Gemini safety refusals and invalid requests do not invoke fallback', async (t) => {
-  await t.test('safety refusal', async () => {
-    const gemini = fakeGemini(async () => ({ candidates: [{ finishReason: 'SAFETY' }] }))
-    const groq = fakeGroq(async () => completion('Must not run.'))
-    const service = new GroqService({
-      geminiApiKey: 'gemini-secret',
-      geminiClient: gemini.client,
-      groqApiKey: 'groq-secret',
-      groqClient: groq.client
-    })
-
-    const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
-    assert.equal(result.success, false)
-    assert.equal((result as any).diagnostic.classification, 'safety_refusal')
-    assert.equal(groq.requests.length, 0)
-  })
-
-  await t.test('invalid request', async () => {
-    const gemini = fakeGemini(async () => {
-      throw Object.assign(new Error('invalid argument'), { status: 400 })
-    })
-    const groq = fakeGroq(async () => completion('Must not run.'))
-    const service = new GroqService({
-      geminiApiKey: 'gemini-secret',
-      geminiClient: gemini.client,
-      groqApiKey: 'groq-secret',
-      groqClient: groq.client
-    })
-
-    const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
-    assert.equal(result.success, false)
-    assert.equal(groq.requests.length, 0)
-  })
-})
-
-test('Elara and Nira call their configured Groq models', async (t) => {
+test('Franky, Elara, LumoraX and Nira use configured Groq models', async (t) => {
   await t.test('Elara', async () => {
     const groq = fakeGroq(async () => completion('Elara response.'))
     const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
     const result = await service.createChatCompletion(contextMessages, { mode: 'research' })
     assert.equal(result.identity, 'elara')
+    assert.equal(result.modelUsed, 'openai/gpt-oss-120b')
+    assert.equal(groq.requests.length, 1)
+  })
+
+  await t.test('Franky shares Elara model configuration', async () => {
+    const groq = fakeGroq(async () => completion('Franky response.'))
+    const service = new GroqService({ groqApiKey: 'groq-secret', groqClient: groq.client })
+    const result = await service.createChatCompletion(contextMessages, { mode: 'creative' })
+    assert.equal(result.identity, 'solara')
     assert.equal(result.modelUsed, 'openai/gpt-oss-120b')
     assert.equal(groq.requests.length, 1)
   })
@@ -219,16 +205,16 @@ test('Elara and Nira call their configured Groq models', async (t) => {
 
 test('provider events contain operational metadata but no prompts or keys', async () => {
   const events: any[] = []
-  const gemini = fakeGemini(async () => ({ text: 'Safe response.' }))
+  const groq = fakeGroq(async () => completion('Safe response.'))
   const service = new GroqService({
-    geminiApiKey: 'gemini-secret',
-    geminiClient: gemini.client,
+    groqApiKey: 'groq-secret',
+    groqClient: groq.client,
     recordRequest: (event) => events.push(event)
   })
 
   await service.createChatCompletion(contextMessages, { mode: 'creative' })
   assert.equal(events.length, 1)
-  assert.equal(events[0].provider, 'gemini')
+  assert.equal(events[0].provider, 'groq')
   assert.equal(events[0].outcome, 'success')
   assert.equal(JSON.stringify(events).includes('reasoning engine'), false)
   assert.equal(JSON.stringify(events).includes('secret'), false)

@@ -28,8 +28,8 @@ test('default assistant model assignments use their configured providers', () =>
   }, () => {
     assert.deepEqual(resolveLumoraModel('solara'), {
       identity: 'solara',
-      provider: 'gemini',
-      model: 'gemini-3.6-flash',
+      provider: 'groq',
+      model: 'openai/gpt-oss-120b',
       fallback: { provider: 'groq', model: 'openai/gpt-oss-20b' }
     })
     assert.equal(resolveLumoraModel('elara').model, 'openai/gpt-oss-120b')
@@ -54,13 +54,13 @@ test('mode selection maps legacy modes and identities through the resolver', () 
 
 test('model IDs remain configurable without silently substituting invalid values', () => {
   withEnvironment({
-    LUMORA_SOLARA_MODEL: 'custom-gemini-model',
+    LUMORA_SOLARA_MODEL: 'ignored-legacy-franky-model',
     LUMORA_ELARA_MODEL: 'custom-groq-model',
     LUMORA_NIRA_MODEL: 'another-groq-model',
     LUMORA_LUMORAX_MODEL: 'custom-lumorax-model',
     LUMORA_FALLBACK_MODEL: 'configured-fallback'
   }, () => {
-    assert.equal(resolveLumoraModel('solara').model, 'custom-gemini-model')
+    assert.equal(resolveLumoraModel('solara').model, 'custom-groq-model')
     assert.equal(resolveLumoraModel('solara').fallback?.model, 'configured-fallback')
     assert.equal(resolveLumoraModel('elara').model, 'custom-groq-model')
     assert.equal(resolveLumoraModel('nira').model, 'another-groq-model')

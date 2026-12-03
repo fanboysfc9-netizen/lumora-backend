@@ -109,32 +109,40 @@ function normalizeTopics(topics: StudyPlanTopic[]) {
 }
 
 export async function createStudyPlan(auth: VerifiedAuth, input: StudyPlanInput) {
+  const topics = normalizeTopics(input.topics || [])
+  const supabase = client(auth)
+  const projectId = input.project_id || null
+  if (projectId) {
+    const { data: project, error: projectError } = await supabase.from('projects')
+      .select('id').eq('id', projectId).eq('user_id', auth.userId).maybeSingle()
+    if (projectError) throw projectError
+    if (!project) throw new Error('project not found')
+  }
   const planPayload = {
     user_id: auth.userId,
-    project_id: input.project_id || null,
+    project_id: projectId,
     title: requiredText(input.title, 'title'),
     objective: String(input.objective || '').trim(),
     subject: requiredText(input.subject, 'subject'),
     learner_level: String(input.learner_level || 'beginner').trim(),
     estimated_duration: String(input.estimated_duration || '').trim(),
-    schedule: String(input.schedule || '').trim()
-    ,available_time: String(input.available_time || input.schedule || '').trim().slice(0, 80),
+    schedule: String(input.schedule || '').trim(),
+    available_time: String(input.available_time || input.schedule || '').trim().slice(0, 80),
     deadline: input.deadline || null,
     status: 'active'
   }
-  const supabase = client(auth)
   const { data: plan, error: planError } = await supabase.from('study_plans').insert(planPayload).select('*').single()
   if (planError) throw planError
-  const topics = normalizeTopics(input.topics || []).map((topic) => ({
+  const topicRows = topics.map((topic) => ({
     study_plan_id: plan.id,
-    week_number: Number(topic.week_number) || 1,
-    title: requiredText(topic.title, 'topic title'),
-    lesson: String(topic.lesson || '').trim(),
-    exercise: String(topic.exercise || '').trim(),
+    week_number: topic.week_number,
+    title: topic.title,
+    lesson: topic.lesson,
+    exercise: topic.exercise,
     sort_order: topic.sort_order
   }))
-  if (topics.length) {
-    const { error: topicsError } = await supabase.from('study_plan_topics').insert(topics)
+  if (topicRows.length) {
+    const { error: topicsError } = await supabase.from('study_plan_topics').insert(topicRows)
     if (topicsError) throw topicsError
   }
   return getStudyPlan(auth, plan.id)
@@ -155,7 +163,7 @@ export async function updateStudyPlan(auth: VerifiedAuth, planId: string, input:
   if (input.available_time !== undefined) patch.available_time = String(input.available_time || '').trim().slice(0, 80)
   if (input.schedule !== undefined) patch.schedule = String(input.schedule || '').trim()
   if (input.deadline !== undefined) patch.deadline = input.deadline || null
-  if (input.status !== undefined) patch.status = input.status
+  if (input.status !== undefined) patch.status = projectStatus(input.status)
   const { data, error } = await client(auth).from('study_plans').update(patch).eq('id', planId).eq('user_id', auth.userId).select('*').maybeSingle()
   if (error) throw error
   if (!data) throw new Error('study plan not found')
@@ -172,11 +180,11 @@ export async function completeStudyPlanTopic(auth: VerifiedAuth, topicId: string
   if (error) throw error
   const { data: topics, error: topicError } = await supabase.from('study_plan_topics').select('completed,study_plan_id').eq('study_plan_id', data.study_plan_id)
   if (topicError) throw topicError
-  if (topics?.length && topics.every((topic) => topic.completed)) {
-    await supabase.from('study_plans').update({ status: 'completed', updated_at: new Date().toISOString() }).eq('id', data.study_plan_id).eq('user_id', auth.userId)
-  } else {
-    await supabase.from('study_plans').update({ status: 'active', updated_at: new Date().toISOString() }).eq('id', data.study_plan_id).eq('user_id', auth.userId)
-  }
+  const planStatus = topics?.length && topics.every((topic) => topic.completed) ? 'completed' : 'active'
+  const { error: planUpdateError } = await supabase.from('study_plans')
+    .update({ status: planStatus, updated_at: new Date().toISOString() })
+    .eq('id', data.study_plan_id).eq('user_id', auth.userId)
+  if (planUpdateError) throw planUpdateError
   return data
 }
 

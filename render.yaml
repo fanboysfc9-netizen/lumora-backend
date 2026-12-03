@@ -13,10 +13,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: LUMORA_SOLARA_MODEL
-        value: gemini-3.6-flash
       - key: LUMORA_ELARA_MODEL
         value: openai/gpt-oss-120b
+      - key: LUMORA_SAFETY_MODEL
+        value: meta-llama/llama-guard-4-12b
       - key: LUMORA_NIRA_MODEL
         value: qwen/qwen3.8-27b
       - key: LUMORA_FALLBACK_MODEL

@@ -591,7 +591,85 @@ const rutherford: Experiment = {
 	],
 }
 
-export const EXPERIMENTS: Experiment[] = [projectile, incline, oscillator, circular, collisions, waves, electricity, forceLab, magnetismLab, capacitor, stoichiometry, gas, titration, equilibrium, kinetics, electrochem, vsepr, bonding, reaction, cathodeRay, bohrModel, rutherford, cellLab, cycleLab, diffusionLab, osmosisLab, activeTransportLab, microscopeLab, endocytosisLab, exocytosisLab]
+const thinLens: Experiment = {
+	id: 'thin-lens',
+	category: 'Optics',
+	title: 'Geometric Optics — Thin Lens',
+	params: [n('focalLength', 'Focal length', 3, 10, .5, 10), n('objectDistance', 'Object distance', 12, 80, 1, 30)],
+	init: () => ({}),
+	step: () => {},
+	draw: (ctx, s, w, h) => {
+		base(ctx, w, h)
+		const axisY = (h - 36) * .55
+		const scale = Math.min((w - 100) / 150, 4)
+		const centerX = w * .52
+		const objectX = centerX - num(s, 'objectDistance') * scale
+		const focalLength = num(s, 'focalLength')
+		const imageDistance = 1 / (1 / focalLength - 1 / num(s, 'objectDistance'))
+		const imageX = centerX + imageDistance * scale
+		line(ctx, 32, axisY, w - 32, axisY, '#7488a7', 1)
+		line(ctx, centerX, axisY - 100, centerX, axisY + 100, '#d4b36a', 3)
+		line(ctx, centerX - focalLength * scale, axisY - 6, centerX - focalLength * scale, axisY + 6, '#81d6a3', 2)
+		line(ctx, centerX + focalLength * scale, axisY - 6, centerX + focalLength * scale, axisY + 6, '#81d6a3', 2)
+		line(ctx, objectX, axisY, objectX, axisY - 54, '#81a9d6', 3)
+		line(ctx, imageX, axisY, imageX, axisY + 54 * imageDistance / num(s, 'objectDistance'), '#ef9b9b', 3)
+		text(ctx, 'Object', objectX - 18, axisY + 20, '#81a9d6')
+		text(ctx, 'Lens', centerX + 8, axisY - 82, '#d4b36a')
+		text(ctx, 'Image', imageX - 18, axisY + 72, '#ef9b9b')
+	},
+	readouts: (s) => {
+		const focalLength = num(s, 'focalLength')
+		const objectDistance = num(s, 'objectDistance')
+		const imageDistance = 1 / (1 / focalLength - 1 / objectDistance)
+		const magnification = -imageDistance / objectDistance
+		return [
+			{ label: 'Image distance', value: `${imageDistance.toFixed(2)} cm` },
+			{ label: 'Magnification', value: magnification.toFixed(2) },
+			{ label: 'Image', value: magnification < 0 ? 'Real and inverted' : 'Virtual and upright' },
+		]
+	},
+}
+
+const dopplerEffect: Experiment = {
+	id: 'doppler-effect',
+	category: 'Waves',
+	title: 'Sound Waves — Doppler Effect',
+	params: [n('frequency', 'Source frequency', 100, 1200, 10, 440), n('sourceSpeed', 'Source speed toward observer', 0, 80, 1, 25), n('observerSpeed', 'Observer speed toward source', 0, 80, 1, 0)],
+	init: () => ({ t: 0 }),
+	step: (s, dt) => { s.t = num(s, 't') + dt },
+	draw: (ctx, s, w, h) => {
+		base(ctx, w, h)
+		const sourceX = w * .27 + Math.sin(num(s, 't') * .6) * 8
+		const observerX = w * .78
+		const centerY = (h - 36) * .5
+		const radius = 24 + ((num(s, 't') * 24) % 46)
+		ctx.strokeStyle = '#81a9d6'
+		for (let ring = 0; ring < 4; ring++) {
+			ctx.beginPath()
+			ctx.ellipse(sourceX - ring * 9, centerY, radius + ring * 22, (radius + ring * 22) * .58, 0, 0, Math.PI * 2)
+			ctx.stroke()
+		}
+		ctx.fillStyle = '#d4b36a'
+		ctx.beginPath(); ctx.arc(sourceX, centerY, 10, 0, Math.PI * 2); ctx.fill()
+		ctx.fillStyle = '#81d6a3'
+		ctx.beginPath(); ctx.arc(observerX, centerY, 11, 0, Math.PI * 2); ctx.fill()
+		text(ctx, 'Moving source', sourceX - 36, centerY + 32, '#d4b36a')
+		text(ctx, 'Observer', observerX - 28, centerY + 32, '#81d6a3')
+	},
+	readouts: (s) => {
+		const soundSpeed = 343
+		const frequency = num(s, 'frequency')
+		const observedFrequency = frequency * (soundSpeed + num(s, 'observerSpeed')) / (soundSpeed - num(s, 'sourceSpeed'))
+		const wavelengthAhead = (soundSpeed - num(s, 'sourceSpeed')) / frequency
+		return [
+			{ label: 'Observed frequency', value: `${observedFrequency.toFixed(1)} Hz` },
+			{ label: 'Frequency shift', value: `${(observedFrequency - frequency).toFixed(1)} Hz` },
+			{ label: 'Wavelength ahead', value: `${wavelengthAhead.toFixed(2)} m` },
+		]
+	},
+}
+
+export const EXPERIMENTS: Experiment[] = [projectile, incline, oscillator, circular, collisions, waves, electricity, forceLab, magnetismLab, capacitor, stoichiometry, gas, titration, equilibrium, kinetics, electrochem, vsepr, bonding, reaction, cathodeRay, bohrModel, rutherford, cellLab, cycleLab, diffusionLab, osmosisLab, activeTransportLab, microscopeLab, endocytosisLab, exocytosisLab, thinLens, dopplerEffect]
 export function experimentById(id: string) { return EXPERIMENTS.find((experiment) => experiment.id === id) || EXPERIMENTS[0] }
 export function applyExperimentParams(experiment: Experiment, values: Record<string, number>): ExperimentState {
 	const state = experiment.init()

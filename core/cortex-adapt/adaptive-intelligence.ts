@@ -54,6 +54,8 @@ export type VortexState = {
 }
 
 export type NaleDecision = {
+  version: '5.6-pro'
+  confidence: number
   explanationDepth: 'brief' | 'standard' | 'deep'
   difficultyLevel: 'easier' | 'steady' | 'harder'
   responseStrategy: 'neutral' | 'misconception_focus' | 'guided_explanation' | 'extension'
@@ -62,6 +64,8 @@ export type NaleDecision = {
   pacing: 'slow' | 'balanced' | 'brisk'
   nextStep: string | null
 }
+
+export const NALE_VERSION = '5.6-pro' as const
 
 function clean(value: unknown) {
   const text = String(value || '').trim()
@@ -165,11 +169,22 @@ export function updateAdaptiveVortex(signal: AdaptiveLearningSignal, now = Date.
   }
 }
 
-export function decideNale(signal: AdaptiveLearningSignal, vortex: VortexState): NaleDecision {
+export function decideNale(
+  signal: AdaptiveLearningSignal,
+  vortex: VortexState,
+  preference?: { style: 'simpler' | 'more_detail'; confidence: number; samples: number } | null
+): NaleDecision {
   const struggling = vortex.observations.includes('repeated_error') || vortex.observations.includes('struggling_topic')
-  const improving = vortex.observations.includes('improving_performance') || vortex.observations.includes('rapid_progress')
+  const measuredOutcomes = signal.successCount + signal.failureCount
+  const posteriorSuccessRate = (signal.successCount + 1) / (measuredOutcomes + 2)
+  const improving = (vortex.observations.includes('improving_performance') || vortex.observations.includes('rapid_progress')) &&
+    measuredOutcomes >= 3 && posteriorSuccessRate >= 0.67
+  const evidenceConfidence = measuredOutcomes
+    ? measuredOutcomes / (measuredOutcomes + 3)
+    : signal.evidenceLevel === 'none' ? 0.15 : 0.35
   if (struggling && signal.evidenceLevel !== 'none') {
     return {
+      version: NALE_VERSION, confidence: Math.max(evidenceConfidence, Math.min(0.9, signal.repeatedMistakeCount * 0.15 + signal.repeatedConfusionCount * 0.12)),
       explanationDepth: 'deep', difficultyLevel: 'easier', responseStrategy: 'misconception_focus',
       practiceNeeded: true, misconceptionFocus: signal.topic || signal.currentLearningItem || null,
       pacing: 'slow', nextStep: signal.currentLearningItem || signal.nextLearningItem || null
@@ -177,11 +192,21 @@ export function decideNale(signal: AdaptiveLearningSignal, vortex: VortexState):
   }
   if (improving && signal.evidenceLevel !== 'none') {
     return {
+      version: NALE_VERSION, confidence: evidenceConfidence,
       explanationDepth: 'standard', difficultyLevel: 'harder', responseStrategy: 'extension',
       practiceNeeded: true, misconceptionFocus: null, pacing: 'balanced', nextStep: signal.nextLearningItem || null
     }
   }
+  if (preference && preference.samples >= 3 && preference.confidence >= 0.58) {
+    return {
+      version: NALE_VERSION, confidence: Math.min(preference.confidence, preference.samples / (preference.samples + 2)),
+      explanationDepth: preference.style === 'simpler' ? 'brief' : 'deep',
+      difficultyLevel: 'steady', responseStrategy: 'neutral', practiceNeeded: false,
+      misconceptionFocus: null, pacing: 'balanced', nextStep: signal.currentLearningItem || signal.nextLearningItem || null
+    }
+  }
   return {
+    version: NALE_VERSION, confidence: evidenceConfidence,
     explanationDepth: 'standard', difficultyLevel: 'steady', responseStrategy: 'neutral',
     practiceNeeded: false, misconceptionFocus: null, pacing: 'balanced', nextStep: signal.currentLearningItem || signal.nextLearningItem || null
   }

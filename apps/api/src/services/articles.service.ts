@@ -34,7 +34,7 @@ type CacheEntry<T> = { expiresAt: number; value: T }
 const SEARCH_TTL_MS = 5 * 60 * 1000
 const ARTICLE_TTL_MS = 30 * 60 * 1000
 const CACHE_LIMIT = 80
-const MAX_ARTICLE_TEXT_LENGTH = 180000
+const MAX_ARTICLE_TEXT_LENGTH = 18000
 const searchCache = new Map<string, CacheEntry<ArticleSearchResult[]>>()
 const articleCache = new Map<string, CacheEntry<WikipediaArticle>>()
 const WIKIMEDIA_API = 'https://en.wikipedia.org/w/rest.php/v1'
@@ -50,18 +50,6 @@ function cleanText(value: unknown, maxLength = 4000): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength)
-}
-
-function safeWikipediaUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  try {
-    const url = new URL(value.startsWith('//') ? `https:${value}` : value)
-    return url.protocol === 'https:' && (url.hostname === 'en.wikipedia.org' || url.hostname === 'upload.wikimedia.org' || url.hostname === 'thumb.wikimedia.org')
-      ? url.toString()
-      : null
-  } catch {
-    return null
-  }
 }
 
 function safeLicenseUrl(value: unknown): string | null {
@@ -198,7 +186,7 @@ function safeSearchResult(page: any): ArticleSearchResult | null {
     title,
     description: cleanText(page?.description, 500),
     excerpt: cleanText(page?.excerpt, 700),
-    thumbnailUrl: safeWikipediaUrl(page?.thumbnail?.url),
+    thumbnailUrl: null,
     sourceUrl: articleSourceUrl(title)
   }
 }
@@ -249,13 +237,7 @@ export async function getWikipediaArticle(value: unknown, options: { fetchImpl?:
     result.key.toLowerCase() === String(page?.key || '').toLowerCase() ||
     result.title.toLowerCase() === sourceTitle.toLowerCase()
   )
-  const thumbnailUrl = matchingSearchResult?.thumbnailUrl || null
-  const imageUrl = thumbnailUrl ? new URL(thumbnailUrl) : null
-  const pathParts = imageUrl?.pathname.split('/') || []
-  const thumbIndex = pathParts.indexOf('thumb')
-  const imageFile = imageUrl
-    ? decodeURIComponent(pathParts[thumbIndex >= 0 ? thumbIndex + 3 : pathParts.length - 1] || '')
-    : ''
+  const thumbnailUrl = null
   const related = searchResults
     .filter((result) => result.key.toLowerCase() !== String(page?.key || '').toLowerCase() && result.title.toLowerCase() !== sourceTitle.toLowerCase())
     .slice(0, 6)
@@ -265,7 +247,7 @@ export async function getWikipediaArticle(value: unknown, options: { fetchImpl?:
     title: sourceTitle,
     description: cleanText(matchingSearchResult?.description, 500),
     thumbnailUrl,
-    imageSourceUrl: imageFile ? `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(imageFile.replace(/ /g, '_'))}` : null,
+    imageSourceUrl: null,
     sourceUrl: articleSourceUrl(sourceTitle),
     historyUrl: `https://en.wikipedia.org/w/index.php?title=${encodeURIComponent(sourceTitle)}&action=history`,
     language: 'en',

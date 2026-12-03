@@ -243,10 +243,13 @@ router.post('/multimodal', createOptionalSupabaseAuthMiddleware(), (req, res, ne
     )
     return res.json(toPublicChatResponse(result, persistedConversationId))
   } catch (error: any) {
-    const message = error?.message === 'That file type is not supported.' || error?.message === 'That file is too large to process.' || error?.message === 'That document does not contain readable text.' || error?.message === 'That image could not be read.' || error?.message === 'The image could not be analyzed right now.'
+    const safetyUnavailable = error?.message === 'Image safety checks are temporarily unavailable. Please try again later.'
+    const message = safetyUnavailable
+      ? error.message
+      : error?.message === 'That image contains content that cannot be processed in this learning app.' || error?.message === 'That file type is not supported.' || error?.message === 'That file is too large to process.' || error?.message === 'That document does not contain readable text.' || error?.message === 'That image could not be read.' || error?.message === 'The image could not be analyzed right now.'
       ? error.message
       : 'Something went wrong while analyzing that attachment. Please try again.'
-    return res.status(400).json({ error: message })
+    return res.status(safetyUnavailable ? 503 : error?.message === 'That image contains content that cannot be processed in this learning app.' ? 422 : 400).json({ error: message })
   }
 })
 

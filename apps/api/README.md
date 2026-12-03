@@ -4,13 +4,14 @@ Run the backend API for Lumora Cognita.
 
 Environment variables (.env):
 
-- `GROQ_API_KEY` — server-side Groq key for Nira, Elara, LumoraX, and Franky's fallback
-- `GEMINI_API_KEY` — server-side Google Gemini key for Franky's primary model
-- `LUMORA_SOLARA_MODEL` — Gemini model ID (default: `gemini-3.6-flash`)
+- `GROQ_API_KEY` — server-side Groq key for Nira, Elara, LumoraX, Franky, and content-safety checks
+- `GEMINI_API_KEY` — optional server-side Google Gemini key for compatible integrations
 - `LUMORA_ELARA_MODEL` — Groq model ID (default: `openai/gpt-oss-120b`)
+- Franky uses the same `LUMORA_ELARA_MODEL` as Elara while preserving Franky's separate tutor identity
 - `LUMORA_NIRA_MODEL` — Groq model ID (default: `qwen/qwen3.8-27b`)
 - `LUMORA_LUMORAX_MODEL` — Groq model ID (default: `openai/gpt-oss-120b`)
 - `LUMORA_FALLBACK_MODEL` — Groq fallback model ID (default: `openai/gpt-oss-20b`)
+- `LUMORA_SAFETY_MODEL` — Groq Guard model for text and image safety checks (default: `meta-llama/llama-guard-4-12b`)
 - `FIREBASE_PROJECT_ID` — Firebase project id (optional if using default credentials)
 - `FIREBASE_CLIENT_EMAIL` — Firebase service account client email (optional)
 - `FIREBASE_PRIVATE_KEY` — Firebase service account private key (optional; newlines must be escaped as `\\n`)
@@ -38,7 +39,7 @@ API endpoints:
 - `POST /api/chat/multimodal` — multipart `attachment` plus optional `message`; supports images, PDF, TXT, and DOCX
 - `GET /api/chat/history?conversationId=...` — authenticated conversation history
 - `GET /api/articles/search?q=...` — search Wikipedia through Wikimedia's REST API
-- `GET /api/articles/article/:title` — retrieve article text, metadata, thumbnails, and related articles
+- `GET /api/articles/article/:title` — retrieve reviewed article text, metadata, and related articles
 - `POST /api/articles/article/:title/insights` — authenticated, source-grounded AI reading guide
 - `POST /api/articles/article/:title/ask` — authenticated article-context Q&A
 - `GET /api/articles/saved`, `PUT /api/articles/saved`, and `DELETE /api/articles/saved/:key` — authenticated bookmarks
@@ -55,10 +56,10 @@ Spoken replies use browser speech synthesis. Voice input records audio in the br
 
 For response latency, model calls use bounded timeouts and do not retry automatically. Routine answers skip optional web enrichment; explicit current-information lookups use a short bounded wait. Normal chat output is capped below research/coding output to reduce generation time.
 
-Article search and retrieval use the public English Wikipedia REST API. Article text is converted to plain text before it reaches the browser; it is never rendered as retrieved HTML. AI summaries and article Q&A use the existing Groq integration and require an authenticated Supabase session. Saved articles and reading history require the `20261127000000_create_article_library.sql` migration to be applied. Wikipedia content is attributed and marked as reformatted/AI-transformed in the reader; image-specific license information links to its Wikimedia Commons file page.
+Article search and retrieval use the public English Wikipedia REST API. Text is safety-reviewed before it reaches the browser, and unreviewed article imagery is not exposed. The review fails closed if the configured classifier is unavailable. Article text is converted to plain text and is never rendered as retrieved HTML. AI summaries and article Q&A use the existing Groq integration and require an authenticated Supabase session. Saved articles and reading history require the `20261127000000_create_article_library.sql` migration to be applied.
 
 ## Cognita model routing
 
-The API resolves assistant identity, provider, and model centrally. Franky uses Gemini; on a timeout, rate limit, temporary outage, or unavailable Gemini credentials, it makes one Groq fallback attempt using the same system prompt and conversation context. Invalid requests and safety refusals do not trigger fallback. Elara and Nira use their configured Groq models. LumoraX uses GPT-OSS-120B through Groq, retrieves bounded, cited excerpts from MediaWiki and (when configured and relevant) SerpAPI, and adapts explanations using the signed-in learner's own feedback and learning context. This is per-user personalization and retrieval-augmented generation, not fine-tuning or changing shared model weights; answer text and conversation history are not sent to search providers. Provider logs record only provider/model, outcome, latency, fallback use, and error category; prompts and credentials are not logged or returned to the browser.
+The API resolves assistant identity, provider, and model centrally. Franky and Elara share the configured Groq model but retain separate tutor identities. LumoraX uses GPT-OSS-120B through Groq by default, retrieves bounded, cited excerpts from MediaWiki and (when configured and relevant) SerpAPI, and adapts explanations using the signed-in learner's own feedback and learning context. This is per-user personalization and retrieval-augmented generation, not fine-tuning or changing shared model weights; answer text and conversation history are not sent to search providers. NALE `5.6-pro` uses confidence-gated feedback and learning signals rather than treating sparse activity as mastery. Provider logs record only provider/model, outcome, latency, fallback use, and error category; prompts and credentials are not logged or returned to the browser.
 
-Set `GEMINI_API_KEY` and `GROQ_API_KEY` as Render secrets. Keep all `LUMORA_*_MODEL` values server-side. The requested `gemini-3.5-flash` identifier is deprecated by Google; the default is the documented successor `gemini-3.6-flash`. Confirm configured model IDs are enabled for the relevant provider account before deployment.
+Set `GROQ_API_KEY` as a Render secret and keep all `LUMORA_*_MODEL` values server-side. The optional activity cookie in the web client is first-party, opt-in, and stores only coarse counters; it excludes message contents, topics, and account details. Confirm configured Groq model IDs are enabled for the provider account before deployment.

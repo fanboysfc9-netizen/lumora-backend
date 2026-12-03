@@ -7,6 +7,7 @@ import { useAccountState } from '../hooks/use-account-state'
 import { ApiAuthenticationError, authenticatedFetch, AuthenticationRequiredError } from '../utils/api-client'
 import { getTimeGreeting } from '../utils/time-greeting'
 import { userScopedStorageKey } from '../utils/user-scoped-state'
+import { ActivitySnapshot, readActivityTracking, recordBrowserActivity, setActivityTrackingConsent } from '../utils/activity-cookie'
 import { AdaptivePreferenceSummary, buildWelcomeRecommendation } from '../utils/welcome-recommendation'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import { GUEST_CONVERSATIONS_STORAGE_KEY, GuestConversationRecord, MAX_GUEST_CONVERSATIONS, parseGuestConversations, serializeGuestConversations } from '../utils/guest-chat-storage'
@@ -669,6 +670,12 @@ export default function Page() {
     subjects: {} as Record<string, { messages: number; understood: number }>
   }
   const [stats, setStats] = useState(() => defaultStats)
+  const [activityConsent, setActivityConsent] = useState(false)
+  const [activitySnapshot, setActivitySnapshot] = useState<ActivitySnapshot>({
+    chats: 0,
+    studySessions: 0,
+    simulations: 0
+  })
   const [adaptivePreference, setAdaptivePreference] = useState<AdaptivePreferenceSummary | null>(null)
   const [adaptivePreferenceStatus, setAdaptivePreferenceStatus] = useState<string | null>(null)
   const [messages, setMessages] = useState<Msg[]>([])
@@ -788,6 +795,12 @@ export default function Page() {
   }
   const [prefill, setPrefill] = useState<string | null>(null)
   const [envError, setEnvError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const tracking = readActivityTracking(document.cookie)
+    setActivityConsent(tracking.enabled)
+    setActivitySnapshot(tracking.snapshot)
+  }, [])
 
   useEffect(() => {
     try {
@@ -1568,7 +1581,13 @@ export default function Page() {
     )
   }
 
-  async function handleSend(overrideText?: string, options?: { displayText?: string; skipUserMessage?: boolean }) {
+  async function handleSend(overrideText?: string, options?: {
+    displayText?: string
+    skipUserMessage?: boolean
+    skipLearningPlanIntercept?: boolean
+    conversationId?: string | null
+    projectContext?: ProjectContext | null
+  }) {
     if (authLoading) return
     const text = (overrideText ?? input).trim()
     if (!text && !pendingAttachment) return
@@ -1581,6 +1600,8 @@ export default function Page() {
     }
     if (isThinking) return
 
+    const updatedActivity = recordBrowserActivity('chat')
+    if (updatedActivity) setActivitySnapshot(updatedActivity)
     if (!session && !guestConversationId) {
       setGuestConversationId(`guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
     }
@@ -1588,12 +1609,15 @@ export default function Page() {
     chatRequestInFlightRef.current = true
     const displayText = (options?.displayText || text || `Attachment: ${pendingAttachment?.file.name || 'uploaded file'}`).trim()
     const messageStamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const userMsg: Msg = { role: 'user', text: displayText, id: `u-${messageStamp}`, subject, mode: activeMode }
+    const requestContext = options?.projectContext !== undefined ? options.projectContext : activeProjectContext
+    const requestConversationId = options?.conversationId !== undefined ? options.conversationId : conversationId
+    const requestSubject = requestContext?.subject || subject
+    const userMsg: Msg = { role: 'user', text: displayText, id: `u-${messageStamp}`, subject: requestSubject, mode: activeMode }
     if (!options?.skipUserMessage) setMessages((m) => [...m, userMsg])
     saveStats((previous: typeof stats) => ({
       ...previous,
       totalMessages: previous.totalMessages + 1,
-      lastSubject: activeProjectContext?.subject || previous.lastSubject
+      lastSubject: requestContext?.subject || previous.lastSubject
     }))
 
     const local = pendingAttachment ? null : interceptSpecialQuestions(text)
@@ -1602,13 +1626,13 @@ export default function Page() {
       setMessages((m) => [...m, assistantLocal])
       if (voiceConversationRef.current) speakMessage(assistantLocal)
       const isEduLocal = isComplexResponse(assistantLocal.text) || activeMode === 'research' || activeMode === 'lumorax'
-      recordResponseReceived(assistantLocal.id!, activeProjectContext?.subject || subject, assistantLocal.text, isEduLocal)
+      recordResponseReceived(assistantLocal.id!, requestSubject, assistantLocal.text, isEduLocal)
       maybeAskUnderstandingCheck(assistantLocal, isEduLocal)
       chatRequestInFlightRef.current = false
       return
     }
 
-    const learningMatch = pendingAttachment ? null : text.match(/(?:want to learn|learn|study)\s+([a-z0-9+#.-]+)/i)
+    const learningMatch = pendingAttachment || options?.skipLearningPlanIntercept ? null : text.match(/(?:want to learn|learn|study)\s+([a-z0-9+#.-]+)/i)
     if (learningMatch) {
       const topic = learningMatch[1]
       const assistantMsg: Msg = { role: 'assistant', text: `Let's set up a learning project for ${topic}. Add a goal and a few topics when you are ready.`, id: `a-project-${messageStamp}`, subject: topic, mode: activeMode }
@@ -1627,17 +1651,16 @@ export default function Page() {
     try {
       const requestSession = session
       try { markTiming('requestSent') } catch (e) {}
-      const requestSubject = activeProjectContext?.subject || subject
-      const projectContextPayload = activeProjectContext ? {
-        projectId: activeProjectContext.projectId,
-        projectName: activeProjectContext.projectName,
+      const projectContextPayload = requestContext ? {
+        projectId: requestContext.projectId,
+        projectName: requestContext.projectName,
         subject: requestSubject,
-        studyPlanId: activeProjectContext.studyPlanId || null
+        studyPlanId: requestContext.studyPlanId || null
       } : undefined
       const attachment = pendingAttachment
       const isMultimodal = Boolean(attachment)
       const endpoint = isMultimodal ? `${API_URL!}/multimodal` : API_URL!
-      const body = isMultimodal ? (() => { const form = new FormData(); form.append('attachment', attachment!.file); form.append('message', text); form.append('clientMessage', displayText); form.append('conversationId', conversationId || ''); form.append('mode', activeMode); form.append('projectContext', JSON.stringify(projectContextPayload || {})); return form })() : JSON.stringify({ message: text, clientMessage: displayText, conversationId, mode: activeMode, subject: requestSubject, skill: computeSkillForSubject(requestSubject), projectContext: projectContextPayload })
+      const body = isMultimodal ? (() => { const form = new FormData(); form.append('attachment', attachment!.file); form.append('message', text); form.append('clientMessage', displayText); form.append('conversationId', requestConversationId || ''); form.append('mode', activeMode); form.append('projectContext', JSON.stringify(projectContextPayload || {})); return form })() : JSON.stringify({ message: text, clientMessage: displayText, conversationId: requestConversationId, mode: activeMode, subject: requestSubject, skill: computeSkillForSubject(requestSubject), projectContext: projectContextPayload })
       const res = requestSession
         ? await authenticatedFetch(endpoint, requestSession, { method: 'POST', body })
         : await fetch(endpoint, { method: 'POST', ...(isMultimodal ? {} : { headers: { 'Content-Type': 'application/json' } }), body })
@@ -1827,7 +1850,7 @@ export default function Page() {
     setMobileNavOpen(false)
   }
 
-  async function startNewChat() {
+  async function startNewChat(projectContext: ProjectContext | null = null) {
     setConfirmClearBrowserChats(false)
     setMessages([])
     setConversationId(null)
@@ -1837,7 +1860,7 @@ export default function Page() {
     setConversationError(null)
     setSelectedProject(null)
     setSelectedPlan(null)
-    setActiveProjectContext(null)
+    setActiveProjectContext(projectContext)
     setMobileNavOpen(false)
     if (!session) return
     try {
@@ -1849,6 +1872,23 @@ export default function Page() {
       setConversationError(message)
       setMessageActionError(message)
     }
+  }
+
+  async function startStudyPlanSession(plan: StudyPlan, topic?: PlanTopic) {
+    const updatedActivity = recordBrowserActivity('study')
+    if (updatedActivity) setActivitySnapshot(updatedActivity)
+    const nextTopic = topic || plan.study_plan_topics?.find((item) => !item.completed)
+    const context: ProjectContext = {
+      projectId: plan.project_id || undefined,
+      projectName: plan.title,
+      subject: plan.subject,
+      studyPlanId: plan.id
+    }
+    const lessonGuidance = nextTopic?.lesson ? ` Use this lesson outline: ${nextTopic.lesson}` : ''
+    const practiceGuidance = nextTopic?.exercise ? ` Finish with this practice: ${nextTopic.exercise}` : ''
+    const prompt = `Please teach me ${nextTopic?.title || plan.subject} in a focused session. Goal: ${plan.objective || `Build confidence in ${plan.subject}`}. My level is ${plan.learner_level || 'beginner'}.${lessonGuidance}${practiceGuidance} Start naturally with one short question to check what I already know, then guide me through the topic.`
+    await startNewChat(context)
+    void handleSend(prompt, { conversationId: null, projectContext: context, skipLearningPlanIntercept: true })
   }
 
   async function copyMessage(message: Msg, messageKey: string) {
@@ -2430,7 +2470,7 @@ export default function Page() {
       const groupedWeeks = Array.from(new Set(topics.map((topic) => topic.week_number))).sort((a, b) => a - b)
       const nextTopic = topics.find((topic) => !topic.completed)?.title
       const deadlineStatus = selectedPlan.deadline ? (new Date(`${selectedPlan.deadline}T23:59:59`).getTime() < Date.now() ? 'Overdue' : 'On track') : 'No deadline'
-      return <section className="workspace-content"><button className="back-link" onClick={() => setSelectedPlan(null)}>Study Plans</button><h1>{selectedPlan.title}</h1><p className="workspace-muted">{selectedPlan.objective || `Learn ${selectedPlan.subject}.`}</p><div className="plan-summary-grid"><div className="plan-summary-item"><span>Subject</span><strong>{selectedPlan.subject || 'Unspecified'}</strong></div><div className="plan-summary-item"><span>Level</span><strong>{selectedPlan.learner_level || 'Beginner'}</strong></div><div className="plan-summary-item"><span>Time</span><strong>{selectedPlan.available_time || selectedPlan.schedule || 'Flexible'}</strong></div><div className="plan-summary-item"><span>Deadline</span><strong>{selectedPlan.deadline || 'Optional'}</strong></div></div><div className="plan-progress">Progress: {completion}% ({completed}/{topics.length || 0} complete) · {deadlineStatus}</div><div className="workspace-section"><strong>Recommended next action</strong><p className="workspace-muted">{nextTopic ? `Study ${nextTopic}${selectedPlan.deadline ? ` before ${selectedPlan.deadline}` : ''}.` : 'Review what you have completed and choose a new goal.'}</p></div><div className="project-action-row"><button className="primary-button" onClick={() => { setActiveProjectContext({ projectId: selectedPlan.project_id || undefined, projectName: selectedPlan.title, subject: selectedPlan.subject, studyPlanId: selectedPlan.id }); setWorkspaceView('chat'); setInput(`Continue my study plan: ${nextTopic || selectedPlan.subject}`) }}>Continue current topic</button><button className="text-button" onClick={() => archiveStudyPlan(selectedPlan)}>Archive plan</button></div>{groupedWeeks.map((week) => <div className="plan-week" key={week}><h2>Week {week}</h2>{topics.filter((topic) => topic.week_number === week).map((topic) => <label className="plan-topic" key={topic.id || `${topic.title}-${week}`}><input type="checkbox" checked={topic.completed} onChange={() => toggleTopic(selectedPlan, topic)} /><span><strong>{topic.title}</strong><small>{topic.lesson || 'Keep practising this topic.'}</small></span></label>)}</div>)}</section>
+      return <section className="workspace-content"><button className="back-link" onClick={() => setSelectedPlan(null)}>Study Plans</button><h1>{selectedPlan.title}</h1><p className="workspace-muted">{selectedPlan.objective || `Learn ${selectedPlan.subject}.`}</p><div className="plan-summary-grid"><div className="plan-summary-item"><span>Subject</span><strong>{selectedPlan.subject || 'Unspecified'}</strong></div><div className="plan-summary-item"><span>Level</span><strong>{selectedPlan.learner_level || 'Beginner'}</strong></div><div className="plan-summary-item"><span>Time</span><strong>{selectedPlan.available_time || selectedPlan.schedule || 'Flexible'}</strong></div><div className="plan-summary-item"><span>Deadline</span><strong>{selectedPlan.deadline || 'Optional'}</strong></div></div><div className="plan-progress">Progress: {completion}% ({completed}/{topics.length || 0} complete) · {deadlineStatus}</div><div className="workspace-section"><strong>Recommended next action</strong><p className="workspace-muted">{nextTopic ? `Study ${nextTopic}${selectedPlan.deadline ? ` before ${selectedPlan.deadline}` : ''}.` : 'Review what you have completed and choose a new goal.'}</p></div><div className="project-action-row"><button className="primary-button" onClick={() => void startStudyPlanSession(selectedPlan)}>Continue current topic</button><button className="text-button" onClick={() => archiveStudyPlan(selectedPlan)}>Archive plan</button></div>{groupedWeeks.map((week) => <div className="plan-week" key={week}><h2>Week {week}</h2>{topics.filter((topic) => topic.week_number === week).map((topic) => <div className="plan-topic" key={topic.id || `${topic.title}-${week}`}><label><input type="checkbox" checked={topic.completed} onChange={() => toggleTopic(selectedPlan, topic)} /><span><strong>{topic.title}</strong><small>{topic.lesson || 'Keep practising this topic.'}</small>{topic.exercise && <small>Practice: {topic.exercise}</small>}</span></label><button type="button" className="text-button" onClick={() => void startStudyPlanSession(selectedPlan, topic)}>Start session</button></div>)}</div>)}</section>
     }
 
     if (studyPlanLoading) {
@@ -2651,7 +2691,7 @@ export default function Page() {
 
   function renderExperimentRegistryView() {
     const experiment = experimentById(activeExperimentId)
-    const selectExperiment = (id: string) => { const next = experimentById(id); setActiveExperimentId(id); setExperimentValues(Object.fromEntries(next.params.map((param) => [param.key, param.value]))); setExperimentReadouts([]); setExperimentResetSignal((value) => value + 1); setSimulationPlaying(false) }
+    const selectExperiment = (id: string) => { const next = experimentById(id); const updatedActivity = recordBrowserActivity('simulation'); if (updatedActivity) setActivitySnapshot(updatedActivity); setActiveExperimentId(id); setExperimentValues(Object.fromEntries(next.params.map((param) => [param.key, param.value]))); setExperimentReadouts([]); setExperimentResetSignal((value) => value + 1); setSimulationPlaying(false) }
     const updateParam = (key: string, value: number) => setExperimentValues((current) => ({ ...current, [key]: value }))
     return (
       <section className={`workspace-content experiment-workspace ${experimentFullscreen ? 'experiment-fullscreen' : ''}`}>
@@ -2830,6 +2870,27 @@ export default function Page() {
           : <><p className="workspace-muted">Sign in to sync conversations, study plans, and learning preferences across devices.</p><button type="button" className="primary-button" onClick={() => { setAuthMode('signin'); setShowAuthModal(true) }}>Sign in</button></>}
       </section>
       <section className="personal-panel settings-panel">
+        <h2>Activity and cookies</h2>
+        <label className="activity-consent-row">
+          <input
+            type="checkbox"
+            checked={activityConsent}
+            onChange={(event) => {
+              const enabled = event.target.checked
+              setActivitySnapshot(setActivityTrackingConsent(enabled))
+              setActivityConsent(enabled)
+            }}
+          />
+          <span>Allow optional activity tracking on this device</span>
+        </label>
+        <p className="workspace-muted">When enabled, a first-party cookie stores only counts of chats, study sessions, and simulations. It does not record message text, topics, or account details, and you can turn it off here to erase the cookie.</p>
+        <div className="personal-metric-grid activity-metric-grid">
+          <article><span>Chats</span><strong>{activitySnapshot.chats}</strong></article>
+          <article><span>Study sessions</span><strong>{activitySnapshot.studySessions}</strong></article>
+          <article><span>Simulations</span><strong>{activitySnapshot.simulations}</strong></article>
+        </div>
+      </section>
+      <section className="personal-panel settings-panel">
         <h2>Browser data</h2>
         <p className="workspace-muted">Guest conversations are stored only in this browser. You can remove them here at any time.</p>
         {confirmClearBrowserChats
@@ -2868,7 +2929,7 @@ export default function Page() {
           <span className="brand-mark" aria-hidden="true">L</span>
           <span>Lumora Cognita</span>
         </div>
-        <button type="button" className="new-chat-btn" onClick={startNewChat}><Icon name="plus" /> New Chat</button>
+        <button type="button" className="new-chat-btn" onClick={() => { void startNewChat() }}><Icon name="plus" /> New Chat</button>
 
         <div className="sidebar-search">
           <Icon name="menu" />
