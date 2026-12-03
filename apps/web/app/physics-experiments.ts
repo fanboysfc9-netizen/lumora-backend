@@ -367,7 +367,34 @@ function drawChemistryScene(id: string, ctx: CanvasRenderingContext2D, s: Experi
 		text(ctx, `Neutralization · ${Math.min(reactants, num(s, 't') * num(s, 'rate')).toFixed(1)} reaction units`, 18, h - 18, '#81d6a3')
 		return
 	}
-	if (id === 'bonding' || id === 'vsepr') { const distance = id === 'vsepr' ? 85 : 70; ctx.strokeStyle = '#d6e5e5'; ctx.lineWidth = 8; for (let i = 0; i < 4; i++) line(ctx, cx, cy, cx + Math.cos(i * Math.PI / 2) * distance, cy + Math.sin(i * Math.PI / 2) * distance, '#d6e5e5', 5); ctx.fillStyle = '#d86658'; ctx.beginPath(); ctx.arc(cx, cy, 28, 0, Math.PI * 2); ctx.fill(); for (let i = 0; i < 4; i++) { ctx.fillStyle = '#81d6a3'; ctx.beginPath(); ctx.arc(cx + Math.cos(i * Math.PI / 2 + num(s, 't') * .8) * (distance * .55), cy + Math.sin(i * Math.PI / 2 + num(s, 't') * .8) * (distance * .55), 5, 0, Math.PI * 2); ctx.fill() } text(ctx, id === 'vsepr' ? 'Electron-pair geometry' : 'Shared electron pairs', 18, h - 18, '#81d6a3'); return }
+	if (id === 'bonding') {
+		const difference = Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB'))
+		const ionic = difference > 1.7
+		const atomAIsDonor = num(s, 'electronegativityA') < num(s, 'electronegativityB')
+		const sharing = Math.max(0, Math.min(1, num(s, 'sharing')))
+		const leftLabel = ionic ? atomAIsDonor ? 'A⁺' : 'A⁻' : 'A δ+'
+		const rightLabel = ionic ? atomAIsDonor ? 'B⁻' : 'B⁺' : 'B δ−'
+		const left = cx - 115
+		const right = cx + 115
+		drawAtom(ctx, left, cy, 38, leftLabel, '#81a9d6')
+		drawAtom(ctx, right, cy, 38, rightLabel, '#81d6a3')
+		if (ionic) {
+			line(ctx, left + 44, cy, right - 46, cy, '#d4b36a', 2)
+			text(ctx, atomAIsDonor ? 'e⁻ →' : '← e⁻', cx - 18, cy - 15, '#d4b36a')
+			text(ctx, 'Electron transfer', 18, h - 18, '#81d6a3')
+		} else {
+			line(ctx, left + 38, cy, right - 38, cy, '#d6e5e5', 5)
+			const pairCenterX = cx + (sharing - .5) * 62 + Math.sin(num(s, 't') * 2) * 3
+			ctx.fillStyle = '#f4df9f'
+			ctx.beginPath()
+			ctx.arc(pairCenterX - 6, cy, 5, 0, Math.PI * 2)
+			ctx.arc(pairCenterX + 6, cy, 5, 0, Math.PI * 2)
+			ctx.fill()
+			text(ctx, 'Shared electron pair', 18, h - 18, '#81d6a3')
+		}
+		return
+	}
+	if (id === 'vsepr') { const distance = 85; ctx.strokeStyle = '#d6e5e5'; ctx.lineWidth = 8; for (let i = 0; i < 4; i++) line(ctx, cx, cy, cx + Math.cos(i * Math.PI / 2) * distance, cy + Math.sin(i * Math.PI / 2) * distance, '#d6e5e5', 5); ctx.fillStyle = '#d86658'; ctx.beginPath(); ctx.arc(cx, cy, 28, 0, Math.PI * 2); ctx.fill(); for (let i = 0; i < 4; i++) { ctx.fillStyle = '#81d6a3'; ctx.beginPath(); ctx.arc(cx + Math.cos(i * Math.PI / 2 + num(s, 't') * .8) * (distance * .55), cy + Math.sin(i * Math.PI / 2 + num(s, 't') * .8) * (distance * .55), 5, 0, Math.PI * 2); ctx.fill() } text(ctx, 'Electron-pair geometry', 18, h - 18, '#81d6a3'); return }
 	ctx.strokeStyle = '#d6e5e5'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx - 90, cy - 80); ctx.lineTo(cx - 65, cy + 80); ctx.lineTo(cx + 65, cy + 80); ctx.lineTo(cx + 90, cy - 80); ctx.stroke(); ctx.fillStyle = '#81a9d6'; ctx.fillRect(cx - 64, cy + 5, 128, 72); for (let i = 0; i < 10; i++) { ctx.fillStyle = i % 2 ? '#d4b36a' : '#d86658'; ctx.beginPath(); const x = cx - 45 + (i % 5) * 22 + Math.sin(num(s, 't') * 1.6 + i) * 5; const y = cy + 22 + Math.floor(i / 5) * 24 + Math.cos(num(s, 't') * 1.6 + i) * 4; ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill() } text(ctx, id === 'gas-laws' ? 'Gas chamber' : id === 'chemical-reactions' ? 'Reaction vessel' : 'Reactant beaker', 18, h - 18, '#81d6a3')
 }
 const chemistryPool = (id: string, title: string, params: ExperimentParam[], readouts: Experiment['readouts']): Experiment => ({ id, category: id.startsWith('biology') ? 'Biology' : 'Chemistry', title, params, init: () => ({ t: 0, amount: 1 }), step: (s, dt) => { s.t = num(s, 't') + dt; s.amount = Math.max(0, num(s, 'amount') - dt * .04) }, draw: (ctx, s, w, h) => drawChemistryScene(id, ctx, s, w, h, title), readouts })
@@ -378,7 +405,7 @@ const equilibrium = chemistryPool('equilibrium', 'Chemical Equilibrium — Le Ch
 const kinetics = chemistryPool('kinetics', 'Reaction Kinetics — Rate Laws', [n('concentration', 'Concentration', 0, 10, .1, 5), n('rate', 'Rate constant k', .01, 2, .01, .2), n('order', 'Reaction order', 0, 2, 1, 1), n('temperature', 'Temperature', 200, 600, 1, 300)], s => [{ label: 'Instantaneous rate', value: `${(num(s, 'rate') * num(s, 'concentration') ** num(s, 'order')).toFixed(3)}` }, { label: 'Half-life', value: `${(Math.log(2) / Math.max(.01, num(s, 'rate'))).toFixed(2)} s` }, { label: '[A]', value: `${Math.max(0, num(s, 'concentration') - num(s, 'rate') * num(s, 't')).toFixed(2)}` }])
 const electrochem = chemistryPool('electrochemistry', 'Electrochemistry — Galvanic Cell', [n('zinc', 'Ion concentration A', .01, 2, .01, 1), n('copper', 'Ion concentration B', .01, 2, .01, 1), n('temperature', 'Temperature', 250, 350, 1, 298)], s => [{ label: 'Cell potential', value: `${(1.10 - .0257 * Math.log(num(s, 'copper') / num(s, 'zinc'))).toFixed(3)} V` }, { label: 'Anode', value: 'Oxidation half-cell' }, { label: 'Cathode', value: 'Reduction half-cell' }])
 const vsepr = chemistryPool('vsepr', 'Molecular Geometry — VSEPR', [n('bonding', 'Bonding pairs', 2, 6, 1, 4), n('lone', 'Lone pairs', 0, 3, 1, 0), n('rotation', 'Rotation', -180, 180, 1, 0)], s => [{ label: 'Geometry', value: num(s, 'bonding') === 2 ? 'Linear' : num(s, 'lone') === 1 ? 'Trigonal pyramidal' : 'Tetrahedral' }, { label: 'Bond angle', value: num(s, 'bonding') === 2 ? '180°' : num(s, 'lone') ? '107°' : '109.5°' }, { label: 'Polarity', value: num(s, 'lone') ? 'Asymmetric' : 'Symmetric' }])
-const bonding = chemistryPool('bonding', 'Chemical Bonding — Ionic & Covalent', [n('electronegativityA', 'Atom A electronegativity', 0, 4, .1, 2.5), n('electronegativityB', 'Atom B electronegativity', 0, 4, .1, 3.5), n('sharing', 'Electron sharing', 0, 1, .01, .5)], s => [{ label: 'Bond type', value: Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB')) > 1.7 ? 'Ionic' : 'Covalent' }, { label: 'Polarity', value: Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB')) > .4 ? 'Polar' : 'Non-polar' }])
+const bonding = chemistryPool('bonding', 'Chemical Bonding — Ionic & Covalent', [n('electronegativityA', 'Atom A electronegativity', 0, 4, .1, 2.5), n('electronegativityB', 'Atom B electronegativity', 0, 4, .1, 3.5), n('sharing', 'Electron sharing', 0, 1, .01, .5)], s => [{ label: 'Bond type', value: Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB')) > 1.7 ? 'Ionic' : 'Covalent' }, { label: 'Polarity', value: Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB')) > .4 ? 'Polar' : 'Non-polar' }, { label: 'Electronegativity difference', value: Math.abs(num(s, 'electronegativityA') - num(s, 'electronegativityB')).toFixed(2) }, { label: 'Electron sharing toward B', value: `${(num(s, 'sharing') * 100).toFixed(0)}%` }])
 const reaction = chemistryPool('chemical-reactions', 'Chemical Reactions — Conservation of Matter', [n('reactants', 'Reactant particles', 1, 20, 1, 10), n('temperature', 'Temperature', 200, 800, 1, 300), n('rate', 'Reaction rate', .1, 5, .1, 1)], s => [{ label: 'Reactants remaining', value: `${Math.max(0, num(s, 'reactants') - num(s, 't') * num(s, 'rate')).toFixed(2)}` }, { label: 'Products formed', value: `${Math.min(num(s, 'reactants'), num(s, 't') * num(s, 'rate')).toFixed(2)}` }, { label: 'Matter', value: 'Conserved' }])
 reaction.step = (s, dt) => {
 	const temperature = Math.max(1, num(s, 'temperature'))
@@ -669,7 +696,123 @@ const dopplerEffect: Experiment = {
 	},
 }
 
-export const EXPERIMENTS: Experiment[] = [projectile, incline, oscillator, circular, collisions, waves, electricity, forceLab, magnetismLab, capacitor, stoichiometry, gas, titration, equilibrium, kinetics, electrochem, vsepr, bonding, reaction, cathodeRay, bohrModel, rutherford, cellLab, cycleLab, diffusionLab, osmosisLab, activeTransportLab, microscopeLab, endocytosisLab, exocytosisLab, thinLens, dopplerEffect]
+function calculusGrid(ctx: CanvasRenderingContext2D, width: number, height: number, yMin: number, yMax: number) {
+	base(ctx, width, height)
+	const plot = { left: 48, right: width - 24, top: 38, bottom: height - 58 }
+	const xMin = -3
+	const xMax = 3
+	const xAt = (x: number) => plot.left + (x - xMin) / (xMax - xMin) * (plot.right - plot.left)
+	const yAt = (y: number) => plot.bottom - (y - yMin) / (yMax - yMin) * (plot.bottom - plot.top)
+	for (let tick = -3; tick <= 3; tick += 1) {
+		line(ctx, xAt(tick), plot.top, xAt(tick), plot.bottom, '#252b2e', 1)
+		text(ctx, String(tick), xAt(tick) - 3, plot.bottom + 16, '#989690')
+	}
+	for (let tick = Math.ceil(yMin); tick <= Math.floor(yMax); tick += 2) {
+		line(ctx, plot.left, yAt(tick), plot.right, yAt(tick), '#252b2e', 1)
+	}
+	if (yMin <= 0 && yMax >= 0) line(ctx, plot.left, yAt(0), plot.right, yAt(0), '#879096', 1)
+	line(ctx, xAt(0), plot.top, xAt(0), plot.bottom, '#879096', 1)
+	text(ctx, 'x', plot.right - 4, plot.bottom + 16, '#d4b36a')
+	return { plot, xAt, yAt }
+}
+
+const calculusDerivative: Experiment = {
+	id: 'calculus-derivative',
+	category: 'Mathematics',
+	title: 'Calculus — Function, Tangent & Derivative',
+	params: [n('point', 'Point x', -2.5, 2.5, .1, 1)],
+	init: () => ({}),
+	step: () => {},
+	draw: (ctx, state, width, height) => {
+		const { plot, xAt, yAt } = calculusGrid(ctx, width, height, -4, 12)
+		const point = num(state, 'point')
+		ctx.save()
+		ctx.beginPath()
+		ctx.rect(plot.left, plot.top, plot.right - plot.left, plot.bottom - plot.top)
+		ctx.clip()
+		ctx.beginPath()
+		for (let index = 0; index <= 120; index += 1) {
+			const x = -3 + index / 20
+			index === 0 ? ctx.moveTo(xAt(x), yAt(x * x)) : ctx.lineTo(xAt(x), yAt(x * x))
+		}
+		ctx.strokeStyle = '#81a9d6'
+		ctx.lineWidth = 3
+		ctx.stroke()
+		ctx.beginPath()
+		for (let index = 0; index <= 120; index += 1) {
+			const x = -3 + index / 20
+			const y = point * point + 2 * point * (x - point)
+			index === 0 ? ctx.moveTo(xAt(x), yAt(y)) : ctx.lineTo(xAt(x), yAt(y))
+		}
+		ctx.strokeStyle = '#d4b36a'
+		ctx.lineWidth = 2
+		ctx.stroke()
+		ctx.fillStyle = '#81d6a3'
+		ctx.beginPath()
+		ctx.arc(xAt(point), yAt(point * point), 5, 0, Math.PI * 2)
+		ctx.fill()
+		ctx.restore()
+		text(ctx, 'f(x) = x²', plot.left + 8, plot.top + 16, '#81a9d6')
+		text(ctx, 'tangent', plot.left + 85, plot.top + 16, '#d4b36a')
+	},
+	readouts: (state) => {
+		const point = num(state, 'point')
+		return [
+			{ label: 'Function value f(x)', value: (point * point).toFixed(2) },
+			{ label: 'Derivative f′(x)', value: (2 * point).toFixed(2) },
+			{ label: 'Tangent slope', value: (2 * point).toFixed(2) },
+		]
+	},
+}
+
+const calculusIntegral: Experiment = {
+	id: 'calculus-integral',
+	category: 'Mathematics',
+	title: 'Calculus — Definite Integral & Signed Area',
+	params: [n('upperBound', 'Upper bound x', -3, 3, .1, 2)],
+	init: () => ({}),
+	step: () => {},
+	draw: (ctx, state, width, height) => {
+		const { plot, xAt, yAt } = calculusGrid(ctx, width, height, -1, 10)
+		const upperBound = num(state, 'upperBound')
+		ctx.save()
+		ctx.beginPath()
+		ctx.rect(plot.left, plot.top, plot.right - plot.left, plot.bottom - plot.top)
+		ctx.clip()
+		ctx.beginPath()
+		ctx.moveTo(xAt(0), yAt(0))
+		for (let index = 0; index <= 60; index += 1) {
+			const x = upperBound * index / 60
+			ctx.lineTo(xAt(x), yAt(x * x))
+		}
+		ctx.lineTo(xAt(upperBound), yAt(0))
+		ctx.closePath()
+		ctx.fillStyle = 'rgba(129,214,163,.22)'
+		ctx.fill()
+		ctx.beginPath()
+		for (let index = 0; index <= 120; index += 1) {
+			const x = -3 + index / 20
+			index === 0 ? ctx.moveTo(xAt(x), yAt(x * x)) : ctx.lineTo(xAt(x), yAt(x * x))
+		}
+		ctx.strokeStyle = '#81a9d6'
+		ctx.lineWidth = 3
+		ctx.stroke()
+		line(ctx, xAt(upperBound), yAt(0), xAt(upperBound), yAt(upperBound * upperBound), '#81d6a3', 2)
+		ctx.restore()
+		text(ctx, 'f(t) = t²', plot.left + 8, plot.top + 16, '#81a9d6')
+		text(ctx, 'Signed area from 0 to x', plot.left + 92, plot.top + 16, '#81d6a3')
+	},
+	readouts: (state) => {
+		const upperBound = num(state, 'upperBound')
+		return [
+			{ label: 'Signed area ∫₀ˣ t² dt', value: (upperBound ** 3 / 3).toFixed(2) },
+			{ label: 'Function value f(x)', value: (upperBound * upperBound).toFixed(2) },
+			{ label: 'Area direction', value: upperBound < 0 ? 'Negative signed area' : 'Positive signed area' },
+		]
+	},
+}
+
+export const EXPERIMENTS: Experiment[] = [calculusDerivative, calculusIntegral, projectile, incline, oscillator, circular, collisions, waves, electricity, forceLab, magnetismLab, capacitor, stoichiometry, gas, titration, equilibrium, kinetics, electrochem, vsepr, bonding, reaction, cathodeRay, bohrModel, rutherford, cellLab, cycleLab, diffusionLab, osmosisLab, activeTransportLab, microscopeLab, endocytosisLab, exocytosisLab, thinLens, dopplerEffect]
 export function experimentById(id: string) { return EXPERIMENTS.find((experiment) => experiment.id === id) || EXPERIMENTS[0] }
 export function applyExperimentParams(experiment: Experiment, values: Record<string, number>): ExperimentState {
 	const state = experiment.init()

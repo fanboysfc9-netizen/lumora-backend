@@ -12,7 +12,9 @@ import { AdaptivePreferenceSummary, buildWelcomeRecommendation } from '../utils/
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import { GUEST_CONVERSATIONS_STORAGE_KEY, GuestConversationRecord, MAX_GUEST_CONVERSATIONS, parseGuestConversations, serializeGuestConversations } from '../utils/guest-chat-storage'
 import * as THREE from 'three'
-import { EXPERIMENTS, applyExperimentParams, experimentById, ExperimentState } from './physics-experiments'
+import { EXPERIMENTS, applyExperimentParams, experimentById, Experiment, ExperimentState } from './physics-experiments'
+import { sampleExperimentResponse } from './experiment-graph'
+import { learningCanvasExperimentForPrompt } from './learning-canvas'
 import ArticlesWorkspace from '../components/ArticlesWorkspace'
 
 type Msg = {
@@ -161,6 +163,132 @@ function ExperimentCanvas({ experimentId, values, running, stepSignal, resetSign
     return () => cancelAnimationFrame(frame)
   }, [experimentId, zoom])
   return <canvas ref={canvasRef} className="physics-canvas experiment-canvas" aria-label={experimentById(experimentId).title} />
+}
+
+const ExperimentResponseGraph = React.memo(function ExperimentResponseGraph({ experiment, values }: { experiment: Experiment; values: Record<string, number> }) {
+  const defaultState = applyExperimentParams(experiment, values)
+  const numericReadouts = experiment.readouts(defaultState).filter((item) => Number.isFinite(Number.parseFloat(item.value)))
+  const [parameterKey, setParameterKey] = useState(experiment.params[0]?.key || '')
+  const [readoutLabel, setReadoutLabel] = useState(numericReadouts[0]?.label || '')
+  const parameter = experiment.params.find((item) => item.key === parameterKey) || experiment.params[0]
+  const selectedReadout = numericReadouts.find((item) => item.label === readoutLabel) || numericReadouts[0]
+  const points = parameter && selectedReadout
+    ? sampleExperimentResponse(experiment, values, parameter.key, selectedReadout.label)
+    : []
+  const currentValue = parameter ? Number(values[parameter.key] ?? parameter.value) : Number.NaN
+  const currentReadout = selectedReadout ? experiment.readouts(defaultState).find((item) => item.label === selectedReadout.label) : undefined
+  const currentY = currentReadout ? Number.parseFloat(currentReadout.value) : Number.NaN
+  const minYValue = points.length ? Math.min(...points.map((point) => point.y)) : 0
+  const maxYValue = points.length ? Math.max(...points.map((point) => point.y)) : 1
+  const yPadding = (maxYValue - minYValue) * .08 || Math.max(1, Math.abs(maxYValue) * .08)
+  const plot = { left: 48, right: 620, top: 18, bottom: 188 }
+  const yMin = minYValue - yPadding
+  const yMax = maxYValue + yPadding
+  const xAt = (value: number) => plot.left + (value - (parameter?.min ?? 0)) / Math.max(.0001, (parameter?.max ?? 1) - (parameter?.min ?? 0)) * (plot.right - plot.left)
+  const yAt = (value: number) => plot.bottom - (value - yMin) / Math.max(.0001, yMax - yMin) * (plot.bottom - plot.top)
+  const chartPoints = points.map((point) => `${xAt(point.x)},${yAt(point.y)}`).join(' ')
+  const xTicks = Array.from({ length: 5 }, (_, index) => (parameter?.min ?? 0) + ((parameter?.max ?? 1) - (parameter?.min ?? 0)) * index / 4)
+  const yTicks = Array.from({ length: 5 }, (_, index) => yMin + (yMax - yMin) * index / 4)
+
+  return (
+    <section className="experiment-graph" aria-label="Simulation response graph">
+      <div className="experiment-graph-heading">
+        <div><strong>Response graph</strong><span>Compare a control with a measured result.</span></div>
+        <div className="experiment-graph-selectors">
+          <label><span>Horizontal axis</span><select aria-label="Graph horizontal axis" value={parameter?.key || ''} onChange={(event) => setParameterKey(event.target.value)}>{experiment.params.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
+          <label><span>Vertical axis</span><select aria-label="Graph vertical axis" value={selectedReadout?.label || ''} onChange={(event) => setReadoutLabel(event.target.value)}>{numericReadouts.map((item) => <option key={item.label} value={item.label}>{item.label}</option>)}</select></label>
+        </div>
+      </div>
+      {points.length < 2 || !parameter || !selectedReadout ? (
+        <p className="experiment-graph-empty" role="status">This experiment does not yet provide a numeric measurement to graph.</p>
+      ) : (
+        <>
+          <svg className="experiment-graph-svg" viewBox="0 0 660 224" role="img" aria-label={`${selectedReadout.label} plotted against ${parameter.label}`}>
+            <title>{selectedReadout.label} against {parameter.label}</title>
+            {xTicks.map((tick, index) => <g key={`x-${index}`}><line className="experiment-graph-grid" x1={xAt(tick)} y1={plot.top} x2={xAt(tick)} y2={plot.bottom} /><text className="experiment-graph-tick" x={xAt(tick)} y={plot.bottom + 18} textAnchor="middle">{tick.toPrecision(2)}</text></g>)}
+            {yTicks.map((tick, index) => <g key={`y-${index}`}><line className="experiment-graph-grid" x1={plot.left} y1={yAt(tick)} x2={plot.right} y2={yAt(tick)} /><text className="experiment-graph-tick" x={plot.left - 7} y={yAt(tick) + 4} textAnchor="end">{tick.toPrecision(2)}</text></g>)}
+            <polyline className="experiment-graph-line" points={chartPoints} />
+            {Number.isFinite(currentValue) && Number.isFinite(currentY) && <circle className="experiment-graph-point" cx={xAt(currentValue)} cy={yAt(currentY)} r="5" />}
+            <text className="experiment-graph-axis-label" x={(plot.left + plot.right) / 2} y="222" textAnchor="middle">{parameter.label}</text>
+            <text className="experiment-graph-axis-label" transform={`translate(14 ${(plot.top + plot.bottom) / 2}) rotate(-90)`} textAnchor="middle">{selectedReadout.label}</text>
+          </svg>
+          <p className="experiment-graph-caption">The highlighted point shows the current setting. Change a slider to see where it moves.</p>
+        </>
+      )}
+    </section>
+  )
+})
+
+function ChatScienceCanvas({ prompt, onOpenSimulation }: { prompt: string; onOpenSimulation: (experimentId: string) => void }) {
+  const experimentId = learningCanvasExperimentForPrompt(prompt)
+  const experiment = experimentId ? EXPERIMENTS.find((item) => item.id === experimentId) || null : null
+  const [values, setValues] = useState<Record<string, number>>({})
+  const [readouts, setReadouts] = useState<Array<{ label: string; value: string }>>([])
+  const [running, setRunning] = useState(false)
+  const [stepSignal, setStepSignal] = useState(0)
+  const [resetSignal, setResetSignal] = useState(0)
+  const canvasStageRef = useRef<HTMLDivElement | null>(null)
+  const [canvasVisible, setCanvasVisible] = useState(false)
+
+  useEffect(() => {
+    if (!experiment) return
+    setValues(Object.fromEntries(experiment.params.map((param) => [param.key, param.value])))
+    setReadouts([])
+    setRunning(false)
+    setResetSignal((current) => current + 1)
+  }, [experimentId])
+
+  useEffect(() => {
+    const stage = canvasStageRef.current
+    if (!stage) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setCanvasVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(([entry]) => setCanvasVisible(entry.isIntersecting), { rootMargin: '120px' })
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [])
+
+  if (!experiment || !experimentId) return null
+  const visibleReadouts = readouts.length ? readouts : experiment.readouts(applyExperimentParams(experiment, values))
+  const controls = experiment.params.slice(0, 3)
+  const supportsPlayback = !['calculus-derivative', 'calculus-integral', 'thin-lens'].includes(experiment.id)
+  const resetCanvas = () => {
+    setRunning(false)
+    setValues(Object.fromEntries(experiment.params.map((param) => [param.key, param.value])))
+    setResetSignal((current) => current + 1)
+  }
+
+  return (
+    <section className="chat-science-canvas" aria-label={`${experiment.title} learning canvas`}>
+      <div className="chat-science-canvas-header">
+        <div><span className="chat-science-canvas-kicker">Interactive learning canvas</span><strong>{experiment.title}</strong><p>Adjust a variable to explore the model and its measurements.</p></div>
+        <span className="chat-science-canvas-mark" aria-hidden="true">LAB</span>
+      </div>
+      <div className="chat-science-canvas-layout">
+        <div className="chat-science-canvas-main">
+          <div className="chat-science-canvas-stage" ref={canvasStageRef}>
+            {canvasVisible && <ExperimentCanvas key={experiment.id} experimentId={experiment.id} values={values} running={running} stepSignal={stepSignal} resetSignal={resetSignal} zoom={1} onReadouts={setReadouts} />}
+          </div>
+          <div className="chat-science-canvas-readouts">
+            {visibleReadouts.slice(0, 4).map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
+          </div>
+        </div>
+        <div className="chat-science-canvas-controls">
+          <strong>Explore</strong>
+          {controls.map((param) => <label key={param.key}><span>{param.label}</span><output>{Number(values[param.key] ?? param.value).toFixed(param.step < 1 ? 2 : 0)}</output><input aria-label={param.label} type="range" min={param.min} max={param.max} step={param.step} value={values[param.key] ?? param.value} onChange={(event) => setValues((current) => ({ ...current, [param.key]: Number(event.target.value) }))} /></label>)}
+          {experiment.params.length > controls.length && <span className="chat-science-canvas-hint">More controls are available in Simulations.</span>}
+          <div className="chat-science-canvas-actions">
+            {supportsPlayback && <button type="button" className="primary-button" onClick={() => setRunning((current) => !current)}>{running ? 'Pause' : 'Play'}</button>}
+            <button type="button" className="text-button" onClick={resetCanvas}>Reset</button>
+            {supportsPlayback && <button type="button" className="text-button" onClick={() => setStepSignal((current) => current + 1)}>Step</button>}
+          </div>
+        </div>
+      </div>
+      <button type="button" className="chat-science-canvas-link" onClick={() => onOpenSimulation(experiment.id)}>Open full simulation <span aria-hidden="true">→</span></button>
+    </section>
+  )
 }
 
 function PhysicsSimulationCanvas({ acceleration, initialVelocity, mass, gravity, playing, resetToken }: { acceleration: number; initialVelocity: number; mass: number; gravity: number; playing: boolean; resetToken: number }) {
@@ -2689,9 +2817,20 @@ export default function Page() {
     return <section className="workspace-content"><div className="workspace-heading"><div><h1>Saved resources</h1><p className="workspace-muted">Sources from your latest practice session appear here.</p></div></div>{sources.length ? <div className="resource-list">{sources.map((source, index) => <article className="resource-item" key={`${source.title}-${index}`}><strong>{source.title}</strong><p>{source.snippet}</p>{source.source && <a href={source.source} target="_blank" rel="noreferrer">Open source</a>}</article>)}</div> : <div className="empty-workspace">Start a practice session to collect topic sources here.</div>}</section>
   }
 
+  function openSimulationExperiment(id: string) {
+    const next = experimentById(id)
+    const updatedActivity = recordBrowserActivity('simulation')
+    if (updatedActivity) setActivitySnapshot(updatedActivity)
+    setActiveExperimentId(next.id)
+    setExperimentValues(Object.fromEntries(next.params.map((param) => [param.key, param.value])))
+    setExperimentReadouts([])
+    setExperimentResetSignal((value) => value + 1)
+    setSimulationPlaying(false)
+  }
+
   function renderExperimentRegistryView() {
     const experiment = experimentById(activeExperimentId)
-    const selectExperiment = (id: string) => { const next = experimentById(id); const updatedActivity = recordBrowserActivity('simulation'); if (updatedActivity) setActivitySnapshot(updatedActivity); setActiveExperimentId(id); setExperimentValues(Object.fromEntries(next.params.map((param) => [param.key, param.value]))); setExperimentReadouts([]); setExperimentResetSignal((value) => value + 1); setSimulationPlaying(false) }
+    const selectExperiment = (id: string) => openSimulationExperiment(id)
     const updateParam = (key: string, value: number) => setExperimentValues((current) => ({ ...current, [key]: value }))
     return (
       <section className={`workspace-content experiment-workspace ${experimentFullscreen ? 'experiment-fullscreen' : ''}`}>
@@ -2718,9 +2857,9 @@ export default function Page() {
         <div className="experiment-layout">
           <aside className="experiment-sidebar">
             <strong>Explore experiments</strong>
-            {['Physics', 'Chemistry', 'Biology'].map((category) => <div key={category}>
+            {['Mathematics', 'Physics', 'Chemistry', 'Biology'].map((category) => <div key={category}>
               <span className="experiment-category">{category}</span>
-              {EXPERIMENTS.filter((item) => category === 'Physics' ? item.category !== 'Chemistry' && item.category !== 'Biology' : item.category === category).map((item) => (
+              {EXPERIMENTS.filter((item) => category === 'Physics' ? item.category !== 'Chemistry' && item.category !== 'Biology' && item.category !== 'Mathematics' : item.category === category).map((item) => (
                 <button type="button" key={item.id} className={item.id === experiment.id ? 'experiment-nav active' : 'experiment-nav'} onClick={() => selectExperiment(item.id)}>{item.title}</button>
               ))}
             </div>)}
@@ -2731,6 +2870,7 @@ export default function Page() {
               <span className="experiment-stage-label">{experiment.title}</span>
             </div>
             <div className="experiment-readouts">{experimentReadouts.map((item) => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>
+            <ExperimentResponseGraph key={experiment.id} experiment={experiment} values={experimentValues} />
           </div>
           <aside className="experiment-controls">
             <strong>Adjust variables</strong>
@@ -3080,6 +3220,7 @@ export default function Page() {
               {messages.map((m, messageIndex) => ({ message: m, messageIndex })).filter(({ message }) => message.role === 'user' || message.role === 'assistant').map(({ message: m, messageIndex }) => {
                 const messageKey = m.id || `message-${messageIndex}`
                 const canRetry = m.role === 'assistant' && (Boolean(m.retryText) || messages.slice(0, messageIndex).some((item) => item.role === 'user'))
+                const learningPrompt = m.role === 'assistant' ? messages.slice(0, messageIndex).reverse().find((item) => item.role === 'user')?.text : undefined
                 return (
                   <div key={messageKey} className={`message ${m.role}`}>
                     <div className={`bubble ${m.role === 'user' ? 'user' : 'assistant'}`}>
@@ -3096,6 +3237,7 @@ export default function Page() {
                       {m.role === 'assistant' && canRetry && <button type="button" onClick={() => retryAssistantMessage(messageIndex)} disabled={isThinking}>Try again</button>}
                       {m.role === 'assistant' && <button type="button" onClick={() => branchToNewChat(m, messageIndex)} disabled={isThinking}>Branch to new chat</button>}
                     </div>
+                    {m.role === 'assistant' && learningPrompt && learningCanvasExperimentForPrompt(learningPrompt) && <ChatScienceCanvas key={messageKey} prompt={learningPrompt} onOpenSimulation={openSimulationExperiment} />}
                       {m.role === 'assistant' && m.comparison && <section className="answer-comparison" aria-label="Compare answer styles">
                         <div className="answer-comparison-heading"><strong>{m.comparison.style === 'simpler' ? 'Simpler version' : 'More detailed version'}</strong><span>Compare both answers and choose what helped most.</span></div>
                         <div className="answer-comparison-grid">

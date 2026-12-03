@@ -10,6 +10,8 @@
     "test:chats": "..\\api\\node_modules\\.bin\\ts-node.cmd --project tsconfig.test.json utils/guest-chat-storage.test.ts",
     "test:activity": "..\\api\\node_modules\\.bin\\ts-node.cmd --project tsconfig.test.json utils/activity-cookie.test.ts",
     "test:experiments": "..\\api\\node_modules\\.bin\\ts-node.cmd --project tsconfig.test.json app/physics-experiments.test.ts",
+    "test:learning-canvas": "..\\api\\node_modules\\.bin\\ts-node.cmd --project tsconfig.test.json app/learning-canvas.test.ts",
+    "test:experiment-graph": "..\\api\\node_modules\\.bin\\ts-node.cmd --project tsconfig.test.json app/experiment-graph.test.ts",
     "build": "next build",
     "start": "next start -p 3000"
   },

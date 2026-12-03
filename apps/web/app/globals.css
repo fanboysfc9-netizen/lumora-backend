@@ -364,6 +364,57 @@ html.light-theme .identity-mode { color-scheme: light; }
 .article-card-description, .article-card-excerpt { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .article-card-date { color: var(--faint); font-size: 10px; }
 .article-card-arrow { align-self: flex-start; color: var(--accent); font-size: 16px; }
+
+.chat-science-canvas, .experiment-graph { width: 100%; margin-top: 12px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.chat-science-canvas-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 18px; border-bottom: 1px solid var(--border); }
+.chat-science-canvas-header > div { display: grid; gap: 4px; }
+.chat-science-canvas-header strong { font-size: 15px; font-weight: 600; }
+.chat-science-canvas-header p { margin: 0; color: var(--muted); font-size: 12px; }
+.chat-science-canvas-kicker { color: var(--accent); font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.chat-science-canvas-mark { padding: 5px 7px; border: 1px solid var(--border-strong); color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .1em; }
+.chat-science-canvas-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 12px; padding: 12px; }
+.chat-science-canvas-main { min-width: 0; }
+.chat-science-canvas-stage { height: 280px; overflow: hidden; border: 1px solid var(--border); background: #111315; }
+.chat-science-canvas-readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+.chat-science-canvas-readouts > div { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); background: var(--raised); }
+.chat-science-canvas-readouts span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-science-canvas-readouts strong { overflow-wrap: anywhere; color: var(--accent); font-size: 12px; font-weight: 600; }
+.chat-science-canvas-controls { display: grid; align-content: start; gap: 13px; padding: 13px; border: 1px solid var(--border); background: var(--raised); }
+.chat-science-canvas-controls > strong { font-size: 12px; }
+.chat-science-canvas-controls label { display: grid; gap: 6px; color: var(--muted); font-size: 11px; }
+.chat-science-canvas-controls output { justify-self: end; margin-top: -22px; color: var(--text); font-variant-numeric: tabular-nums; }
+.chat-science-canvas-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+.chat-science-canvas-hint { color: var(--faint); font-size: 10px; line-height: 1.45; }
+.chat-science-canvas-actions { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 9px; border-top: 1px solid var(--border); }
+.chat-science-canvas-actions .primary-button, .chat-science-canvas-actions .text-button { min-height: 34px; padding: 5px 8px; font-size: 11px; }
+.chat-science-canvas-link { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 38px; padding: 8px 16px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--accent); font-size: 11px; text-align: left; }
+.chat-science-canvas-link:hover { background: var(--accent-soft); }
+.experiment-graph { margin-top: 12px; padding: 14px; }
+.experiment-graph-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.experiment-graph-heading > div:first-child { display: grid; gap: 3px; }
+.experiment-graph-heading strong { font-size: 13px; }
+.experiment-graph-heading span { color: var(--muted); font-size: 10px; }
+.experiment-graph-selectors { display: flex; flex-wrap: wrap; gap: 8px; }
+.experiment-graph-selectors label { display: grid; gap: 4px; color: var(--muted); font-size: 10px; }
+.experiment-graph-selectors select { max-width: 180px; min-height: 34px; padding: 5px 25px 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); color: var(--text); font-size: 11px; }
+.experiment-graph-svg { display: block; width: 100%; height: auto; margin-top: 7px; overflow: visible; }
+.experiment-graph-grid { stroke: var(--border); stroke-width: 1; }
+.experiment-graph-tick { fill: var(--muted); font-size: 9px; }
+.experiment-graph-axis-label { fill: var(--text); font-size: 10px; }
+.experiment-graph-line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.experiment-graph-point { fill: #81d6a3; stroke: var(--surface); stroke-width: 2; }
+.experiment-graph-caption, .experiment-graph-empty { margin: 3px 0 0; color: var(--muted); font-size: 10px; }
+.experiment-graph-empty { padding: 20px 8px; }
+@media (max-width: 680px) {
+  .chat-science-canvas-layout { grid-template-columns: 1fr; }
+  .chat-science-canvas-stage { height: 240px; }
+  .chat-science-canvas-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chat-science-canvas-controls > strong, .chat-science-canvas-hint, .chat-science-canvas-actions { grid-column: 1 / -1; }
+  .chat-science-canvas-controls label:last-of-type:nth-of-type(odd) { grid-column: 1 / -1; }
+  .experiment-graph-heading { display: grid; }
+  .experiment-graph-selectors { display: grid; grid-template-columns: 1fr 1fr; }
+  .experiment-graph-selectors select { max-width: 100%; width: 100%; }
+}
 .article-empty-state, .article-loading-state { padding: 22px; border: 1px dashed var(--border-strong); color: var(--muted); text-align: center; font-size: 13px; }
 .article-inline-error, .article-error { color: var(--danger); font-size: 13px; line-height: 1.55; }
 .article-search-status { padding: 16px 0; }

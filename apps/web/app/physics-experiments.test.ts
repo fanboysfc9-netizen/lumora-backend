@@ -17,6 +17,19 @@ export function run() {
 
   const extremeDopplerState = applyExperimentParams(doppler, { frequency: 100, sourceSpeed: 80, observerSpeed: 80 })
   assert.ok(doppler.readouts(extremeDopplerState).every((item) => !item.value.includes('NaN') && !item.value.includes('Infinity')))
+
+  const derivative = experimentById('calculus-derivative')
+  const derivativeReadouts = Object.fromEntries(derivative.readouts(applyExperimentParams(derivative, { point: 1.5 })).map((item) => [item.label, item.value]))
+  assert.strictEqual(derivativeReadouts["Derivative f′(x)"], '3.00')
+
+  const integral = experimentById('calculus-integral')
+  const integralReadouts = Object.fromEntries(integral.readouts(applyExperimentParams(integral, { upperBound: -2 })).map((item) => [item.label, item.value]))
+  assert.strictEqual(integralReadouts['Signed area ∫₀ˣ t² dt'], '-2.67')
+
+  const bonding = experimentById('bonding')
+  const ionicReadouts = Object.fromEntries(bonding.readouts(applyExperimentParams(bonding, { electronegativityA: 1, electronegativityB: 3 })).map((item) => [item.label, item.value]))
+  assert.strictEqual(ionicReadouts['Bond type'], 'Ionic')
+  assert.strictEqual(ionicReadouts['Electronegativity difference'], '2.00')
 }
 
 if (require.main === module) run()
