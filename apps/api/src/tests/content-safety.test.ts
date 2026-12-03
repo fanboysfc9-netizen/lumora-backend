@@ -65,7 +65,7 @@ test('text reviews use the documented moderation model and fail closed on blocke
   const groq = fakeGroq(async () => completion('{"decision":"BLOCK"}'))
   const service = new GroqService({ groqApiKey: 'test-key', groqClient: groq.client })
   assert.equal(await service.reviewTextSafety('explicit content'), 'block')
-  assert.equal(groq.requests[0].model, 'openai/gpt-oss-safeguard-20b')
+  assert.equal(groq.requests[0].model, 'qwen/qwen3.8-27b')
   assert.deepEqual(groq.requests[0].response_format, { type: 'json_object' })
 })
 

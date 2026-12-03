@@ -188,7 +188,7 @@ export class GroqService {
     if (!text.trim() || text.length > 24000) return Promise.resolve('unavailable')
     return this.reviewSafety(
       [{ role: 'user', content: text }],
-      process.env.LUMORA_SAFETY_MODEL?.trim() || 'openai/gpt-oss-safeguard-20b'
+      process.env.LUMORA_SAFETY_MODEL?.trim() || 'qwen/qwen3.8-27b'
     )
   }
 

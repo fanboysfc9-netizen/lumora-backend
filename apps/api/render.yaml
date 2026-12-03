@@ -16,7 +16,7 @@ services:
       - key: LUMORA_ELARA_MODEL
         value: openai/gpt-oss-120b
       - key: LUMORA_SAFETY_MODEL
-        value: openai/gpt-oss-safeguard-20b
+        value: qwen/qwen3.8-27b
       - key: LUMORA_VISION_SAFETY_MODEL
         value: qwen/qwen3.8-27b
       - key: LUMORA_VISION_MODEL

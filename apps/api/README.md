@@ -11,7 +11,7 @@ Environment variables (.env):
 - `LUMORA_NIRA_MODEL` — Groq model ID (default: `qwen/qwen3.8-27b`)
 - `LUMORA_LUMORAX_MODEL` — Groq model ID (default: `openai/gpt-oss-120b`)
 - `LUMORA_FALLBACK_MODEL` — Groq fallback model ID (default: `openai/gpt-oss-20b`)
-- `LUMORA_SAFETY_MODEL` — Groq text moderation model (default: `openai/gpt-oss-safeguard-20b`)
+- `LUMORA_SAFETY_MODEL` — Groq model for text moderation (default: `qwen/qwen3.8-27b`)
 - `LUMORA_VISION_SAFETY_MODEL` — Groq vision model for uploaded-image moderation (default: `qwen/qwen3.8-27b`)
 - `LUMORA_VISION_MODEL` — Groq vision model for uploaded-image analysis (default: `qwen/qwen3.8-27b`)
 - `FIREBASE_PROJECT_ID` — Firebase project id (optional if using default credentials)
