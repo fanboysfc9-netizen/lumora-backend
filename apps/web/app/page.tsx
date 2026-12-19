@@ -468,7 +468,7 @@ function modeForTutor(name: TutorName) {
   return TUTORS.find((tutor) => tutor.name === name)?.mode || 'nira'
 }
 
-function Icon({ name }: { name: 'menu' | 'sun' | 'moon' | 'mic' | 'stop' | 'plus' | 'home' | 'chat' | 'folder' | 'book' | 'spark' | 'settings' | 'user' | 'logout' | 'search' | 'paperclip' | 'arrow-up' | 'arrow-left' }) {
+function Icon({ name }: { name: 'menu' | 'sun' | 'moon' | 'mic' | 'stop' | 'plus' | 'home' | 'chat' | 'folder' | 'book' | 'spark' | 'settings' | 'user' | 'logout' | 'search' | 'paperclip' | 'arrow-up' | 'arrow-left' | 'brain' | 'chevron-down' }) {
   const paths = {
     menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
     sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></>,
@@ -488,6 +488,8 @@ function Icon({ name }: { name: 'menu' | 'sun' | 'moon' | 'mic' | 'stop' | 'plus
     paperclip: <path d="m20.5 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.3a1.8 1.8 0 0 1-2.5-2.5l7.8-7.8" />,
     'arrow-up': <><path d="M12 19V5M6 11l6-6 6 6" /></>,
     'arrow-left': <><path d="M19 12H5M12 19l-7-7 7-7" /></>
+    brain: <><path d="M12 18V5" /><path d="M15.5 13.5a3.5 3.5 0 0 0 0-7 4.5 4.5 0 0 0-8.7-1.4A3.5 3.5 0 0 0 5.5 12a3.5 3.5 0 0 0 3.2 5.8A3.5 3.5 0 0 0 15.5 20a3.5 3.5 0 0 0 0-6.5Z" /><path d="M8 8.5a2.5 2.5 0 0 0 0 5M16 8.5a2.5 2.5 0 0 1 0 5M12 5a2.5 2.5 0 0 0-2.5 2.5M12 18a2.5 2.5 0 0 1-2.5-2.5" /></>,
+    'chevron-down': <path d="m6 9 6 6 6-6" />
   }
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
@@ -639,6 +641,7 @@ export default function Page() {
   const [input, setInput] = useState('')
   const [mode, setMode] = useState<string>('chat')
   const [activeMode, setActiveMode] = useState<string>('nira')
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [subject, setSubject] = useState<string>('mathematics')
   const [isThinking, setIsThinking] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
@@ -2216,15 +2219,6 @@ export default function Page() {
               <div className="chat-header-left">
                 <button className="mobile-menu-btn" onClick={() => setMobileNavOpen(true)} aria-label="Open navigation"><Icon name="menu" /></button>
               </div>
-              <div className="chat-header-identity">
-                <span className="identity-label"><span className="identity-indicator" aria-hidden="true" /> Now using {activeTutor}</span>
-                <label className="tutor-selector-label">
-                  <span className="sr-only">Select tutor</span>
-                  <select className="identity-mode" value={activeTutor} onChange={(event) => setActiveMode(modeForTutor(event.target.value as TutorName))}>
-                    {TUTORS.map((tutor) => <option key={tutor.name} value={tutor.name}>{tutor.name} · {tutor.description}</option>)}
-                  </select>
-                </label>
-              </div>
               <div className="chat-header-right">
                 <button type="button" className="upgrade-pill" onClick={() => setWorkspaceView('billing')}>Upgrade</button>
                 <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
@@ -2288,54 +2282,72 @@ export default function Page() {
             <div className="chat-input">
               {pendingAttachment && <div className="attachment-preview" role="status">{pendingAttachment.previewUrl ? <img src={pendingAttachment.previewUrl} alt="Attachment preview" /> : <span className="attachment-file-icon" aria-hidden="true">FILE</span>}<span className="attachment-details"><strong>{pendingAttachment.file.name}</strong><small>{Math.ceil(pendingAttachment.file.size / 1024)} KB</small></span><button type="button" className="attachment-remove" onClick={removeAttachment} aria-label="Remove attachment">×</button></div>}
               {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
-              <div className="attachment-picker">
-                <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add files" title="Add files" aria-expanded={attachmentMenuOpen}><Icon name="plus" /></button>
-                {attachmentMenuOpen && <div className="attachment-menu" role="menu"><button type="button" onClick={() => cameraInputRef.current?.click()} role="menuitem">Take photo</button><button type="button" onClick={() => imageInputRef.current?.click()} role="menuitem">Choose image</button><button type="button" onClick={() => documentInputRef.current?.click()} role="menuitem">Upload file</button></div>}
-                <input ref={cameraInputRef} className="sr-only" type="file" accept="image/*" capture="environment" onChange={handleAttachmentInput} />
-                <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
-                <input ref={documentInputRef} className="sr-only" type="file" accept="application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
-              </div>
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Message Cognita"
-                className="chat-input-field"
-                rows={1}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
-              />
-
-              {((input.trim() || pendingAttachment || isThinking) && micState !== 'listening') ? (
-                <button
-                  type="button"
-                  onClick={() => handleSend()}
-                  disabled={isThinking || (!input.trim() && !pendingAttachment)}
-                  className="send-btn"
-                  aria-label={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
-                  title={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
-                  aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
-                >
-                  {isThinking ? <span aria-hidden="true">…</span> : <Icon name="arrow-up" />}
-                </button>
-              ) : (
-                <div className="mic-wrapper">
-                  <button
-                    type="button"
-                    className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
-                    onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
-                    title={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
-                    aria-label={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
-                    aria-pressed={micState === 'listening'}
-                  >
-                    <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
-                  </button>
-                  <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
-                    {Array.from({ length: 16 }).map((_, i) => <span key={i} className="bar" />)}
+              <div className="composer-main">
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="Message Cognita"
+                  className="chat-input-field"
+                  rows={1}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
+                />
+                <div className="composer-toolbar">
+                  <div className="composer-toolbar-left">
+                    <div className="attachment-picker">
+                      <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add files" title="Add files" aria-expanded={attachmentMenuOpen}><Icon name="plus" /></button>
+                      {attachmentMenuOpen && <div className="attachment-menu" role="menu"><button type="button" onClick={() => cameraInputRef.current?.click()} role="menuitem">Take photo</button><button type="button" onClick={() => imageInputRef.current?.click()} role="menuitem">Choose image</button><button type="button" onClick={() => documentInputRef.current?.click()} role="menuitem">Upload file</button></div>}
+                      <input ref={cameraInputRef} className="sr-only" type="file" accept="image/*" capture="environment" onChange={handleAttachmentInput} />
+                      <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
+                      <input ref={documentInputRef} className="sr-only" type="file" accept="application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={handleAttachmentInput} />
+                    </div>
+                    <div className="model-picker">
+                      <button type="button" className="model-trigger" onClick={() => setModelMenuOpen((open) => !open)} aria-haspopup="listbox" aria-expanded={modelMenuOpen} aria-label={`Choose Cognita model. Current model: ${activeTutor}`}>
+                        <Icon name="brain" />
+                        <span>{activeTutor}</span>
+                        <Icon name="chevron-down" />
+                      </button>
+                      {modelMenuOpen && <div className="model-menu" role="listbox" aria-label="Choose a Cognita model">
+                        {TUTORS.map((tutor) => <button type="button" role="option" aria-selected={activeTutor === tutor.name} className={`model-option ${activeTutor === tutor.name ? 'selected' : ''}`} key={tutor.name} onClick={() => { setActiveMode(tutor.mode); setModelMenuOpen(false) }}>
+                          <span className="model-option-name">{tutor.name}</span><span className="model-option-description">{tutor.description}</span>
+                        </button>)}
+                      </div>}
+                    </div>
                   </div>
-                  <div className="mic-status" aria-live="polite">
-                    {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
-                  </div>
+                  {((input.trim() || pendingAttachment || isThinking) && micState !== 'listening') ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSend()}
+                      disabled={isThinking || (!input.trim() && !pendingAttachment)}
+                      className="send-btn"
+                      aria-label={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
+                      title={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
+                      aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
+                    >
+                      {isThinking ? <span aria-hidden="true">…</span> : <Icon name="arrow-up" />}
+                    </button>
+                  ) : (
+                    <div className="mic-wrapper">
+                      <button
+                        type="button"
+                        className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
+                        onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
+                        title={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
+                        aria-label={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
+                        aria-pressed={micState === 'listening'}
+                      >
+                        <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
+                      </button>
+                      <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
+                        {Array.from({ length: 16 }).map((_, i) => <span key={i} className="bar" />)}
+                      </div>
+                      <div className="mic-status" aria-live="polite">
+                        {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
+            </div>
             </div>
           </div>
           {showStats && (
