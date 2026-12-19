@@ -2320,9 +2320,11 @@ export default function Page() {
 
               <div className="mic-wrapper">
                 <button
+                  type="button"
                   className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
                   onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
                   title={micState === 'listening' ? 'Stop recording' : 'Start voice input'}
+                  aria-label={micState === 'listening' ? 'Stop recording' : 'Start voice input'}
                   aria-pressed={micState === 'listening'}
                 >
                   <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
@@ -2340,12 +2342,15 @@ export default function Page() {
               </div>
 
               <button
+                type="button"
                 onClick={() => handleSend()}
                 disabled={isThinking || (!input.trim() && !pendingAttachment)}
                 className={`send-btn ${isThinking ? '' : 'pulse'}`}
+                aria-label={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
+                title={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
                 aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
               >
-                {isThinking ? (pendingAttachment ? 'Analyzing...' : 'Sending...') : 'Send'}
+                {isThinking ? '…' : '↑'}
               </button>
             </div>
           </div>
