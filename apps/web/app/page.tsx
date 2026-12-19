@@ -2233,7 +2233,8 @@ export default function Page() {
                 </label>
               </div>
               <div className="chat-header-right">
-                <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Toggle theme"><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
+                <button className="upgrade-pill" onClick={() => setWorkspaceView('billing')}><span aria-hidden="true">✦</span> Upgrade</button>
+                <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
               </div>
             </div>
 
@@ -2256,10 +2257,10 @@ export default function Page() {
                   <div className="welcome-title">{greeting}</div>
                   <div className="welcome-sub">What is on your mind?</div>
                   <div className="welcome-actions">
-                    <button className="action-btn" onClick={() => handleSend('Explain a concept')}>Explain a concept</button>
-                    <button className="action-btn" onClick={() => handleSend('Help me study')}>Help me study</button>
-                    <button className="action-btn" onClick={() => handleSend('Build a learning plan')}>Build a learning plan</button>
-                    <button className="action-btn" onClick={() => handleSend('Analyze a document')}>Analyze a document</button>
+                    <button className="action-btn action-learn" onClick={() => handleSend('Explain a concept')}>Learn something</button>
+                    <button className="action-btn action-plan" onClick={() => handleSend('Build a learning plan')}>Create a study plan</button>
+                    <button className="action-btn action-practice" onClick={() => handleSend('Help me study')}>Practise a topic</button>
+                    <button className="action-btn action-resource" onClick={() => handleSend('Analyze a document')}>Explore learning resources</button>
                   </div>
                 </div>
               </div>
