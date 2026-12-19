@@ -2304,7 +2304,7 @@ export default function Page() {
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
               />
 
-              {(input.trim() || pendingAttachment || isThinking) ? (
+              {((input.trim() || pendingAttachment || isThinking) && micState !== 'listening') ? (
                 <button
                   type="button"
                   onClick={() => handleSend()}
