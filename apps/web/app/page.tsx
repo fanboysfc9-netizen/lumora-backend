@@ -2348,7 +2348,6 @@ export default function Page() {
                 </div>
               </div>
             </div>
-            </div>
           </div>
           {showStats && (
             <aside className="stats-panel" role="region" aria-label="Learning statistics">
