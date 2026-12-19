@@ -5,7 +5,6 @@ import { useSearchParams } from 'next/navigation'
 import { useSupabaseSession } from '../hooks/use-supabase-session'
 import { useAccountState } from '../hooks/use-account-state'
 import { ApiAuthenticationError, authenticatedFetch, AuthenticationRequiredError } from '../utils/api-client'
-import { getTimeGreeting } from '../utils/time-greeting'
 import { userScopedStorageKey } from '../utils/user-scoped-state'
 import { buildWorkspaceApiUrl, normalizeApiBaseUrl } from '../utils/api-endpoints'
 import * as THREE from 'three'
@@ -1489,7 +1488,6 @@ export default function Page() {
       setProfileSaving(false)
       setProfileMessage(result.error ? result.error.message : 'Profile updated')
     }
-  const [now, setNow] = useState(() => new Date(0))
   useEffect(() => {
     try {
       const storedTheme = localStorage.getItem('lumora_theme')
@@ -1497,14 +1495,9 @@ export default function Page() {
       const storedMode = localStorage.getItem('lumora_mode')
       if (storedMode) setActiveMode(storedMode)
     } catch {}
-    setNow(new Date())
-    const timer = window.setInterval(() => setNow(new Date()), 60000)
-    return () => window.clearInterval(timer)
   }, [])
 
   const activeTutor = tutorForMode(activeMode)
-  const userGreeting = getTimeGreeting(now)
-  const greeting = displayName ? `${userGreeting}, ${displayName}.` : `${userGreeting}. What would you like to learn?`
 
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault()
@@ -2233,7 +2226,7 @@ export default function Page() {
                 </label>
               </div>
               <div className="chat-header-right">
-                <button className="upgrade-pill" onClick={() => setWorkspaceView('billing')}><span aria-hidden="true">✦</span> Upgrade</button>
+                <button type="button" className="upgrade-pill" onClick={() => setWorkspaceView('billing')}>Upgrade</button>
                 <button className="theme-toggle" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
               </div>
             </div>
@@ -2254,14 +2247,7 @@ export default function Page() {
             {messages.length === 0 && !isThinking && (
               <div className="welcome-hero" role="region" aria-label="Welcome">
                 <div className="welcome-card">
-                  <div className="welcome-title">{greeting}</div>
-                  <div className="welcome-sub">What is on your mind?</div>
-                  <div className="welcome-actions">
-                    <button className="action-btn action-learn" onClick={() => handleSend('Explain a concept')}>Learn something</button>
-                    <button className="action-btn action-plan" onClick={() => handleSend('Build a learning plan')}>Create a study plan</button>
-                    <button className="action-btn action-practice" onClick={() => handleSend('Help me study')}>Practise a topic</button>
-                    <button className="action-btn action-resource" onClick={() => handleSend('Analyze a document')}>Explore learning resources</button>
-                  </div>
+                  <h1 className="welcome-title">What can I help with?</h1>
                 </div>
               </div>
             )}
@@ -2303,7 +2289,7 @@ export default function Page() {
               {pendingAttachment && <div className="attachment-preview" role="status">{pendingAttachment.previewUrl ? <img src={pendingAttachment.previewUrl} alt="Attachment preview" /> : <span className="attachment-file-icon" aria-hidden="true">FILE</span>}<span className="attachment-details"><strong>{pendingAttachment.file.name}</strong><small>{Math.ceil(pendingAttachment.file.size / 1024)} KB</small></span><button type="button" className="attachment-remove" onClick={removeAttachment} aria-label="Remove attachment">×</button></div>}
               {attachmentError && <div className="attachment-error" role="alert">{attachmentError}</div>}
               <div className="attachment-picker">
-                <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add attachment" aria-expanded={attachmentMenuOpen}><Icon name="paperclip" /></button>
+                <button type="button" className="attachment-button" onClick={() => setAttachmentMenuOpen((open) => !open)} aria-label="Add files" title="Add files" aria-expanded={attachmentMenuOpen}><Icon name="plus" /></button>
                 {attachmentMenuOpen && <div className="attachment-menu" role="menu"><button type="button" onClick={() => cameraInputRef.current?.click()} role="menuitem">Take photo</button><button type="button" onClick={() => imageInputRef.current?.click()} role="menuitem">Choose image</button><button type="button" onClick={() => documentInputRef.current?.click()} role="menuitem">Upload file</button></div>}
                 <input ref={cameraInputRef} className="sr-only" type="file" accept="image/*" capture="environment" onChange={handleAttachmentInput} />
                 <input ref={imageInputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleAttachmentInput} />
@@ -2312,46 +2298,44 @@ export default function Page() {
               <textarea
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Cognita anything..."
+                placeholder="Message Cognita"
                 className="chat-input-field"
                 rows={1}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend() } }}
               />
 
-              <div className="mic-wrapper">
+              {(input.trim() || pendingAttachment || isThinking) ? (
                 <button
                   type="button"
-                  className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
-                  onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
-                  title={micState === 'listening' ? 'Stop recording' : 'Start voice input'}
-                  aria-label={micState === 'listening' ? 'Stop recording' : 'Start voice input'}
-                  aria-pressed={micState === 'listening'}
+                  onClick={() => handleSend()}
+                  disabled={isThinking || (!input.trim() && !pendingAttachment)}
+                  className="send-btn"
+                  aria-label={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
+                  title={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
+                  aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
                 >
-                  <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
+                  {isThinking ? <span aria-hidden="true">…</span> : <Icon name="arrow-up" />}
                 </button>
-
-                <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
-                  {Array.from({ length: 16 }).map((_, i) => (
-                    <span key={i} className="bar" />
-                  ))}
+              ) : (
+                <div className="mic-wrapper">
+                  <button
+                    type="button"
+                    className={`mic-btn ${micState} ${isRecording ? 'recording' : ''}`}
+                    onClick={() => (micState === 'listening' ? stopRecording() : startRecording())}
+                    title={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
+                    aria-label={micState === 'listening' ? 'Stop voice input' : 'Start voice input'}
+                    aria-pressed={micState === 'listening'}
+                  >
+                    <Icon name={micState === 'listening' ? 'stop' : 'mic'} />
+                  </button>
+                  <div className={`waveform ${micState}`} ref={barsRef} aria-hidden>
+                    {Array.from({ length: 16 }).map((_, i) => <span key={i} className="bar" />)}
+                  </div>
+                  <div className="mic-status" aria-live="polite">
+                    {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
+                  </div>
                 </div>
-
-                <div className="mic-status" aria-live="polite">
-                  {micState === 'listening' ? 'Listening...' : micState === 'processing' ? 'Processing...' : micError ? `Error: ${micError}` : ''}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleSend()}
-                disabled={isThinking || (!input.trim() && !pendingAttachment)}
-                className={`send-btn ${isThinking ? '' : 'pulse'}`}
-                aria-label={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
-                title={isThinking ? (pendingAttachment ? 'Analyzing attachment' : 'Sending message') : 'Send message'}
-                aria-disabled={isThinking || (!input.trim() && !pendingAttachment)}
-              >
-                {isThinking ? '…' : '↑'}
-              </button>
+              )}
             </div>
           </div>
           {showStats && (
